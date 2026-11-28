@@ -3,14 +3,14 @@
 ## KONTEKST
 Cel M1 = 55% win rate. Root-cause'y Cel B usunięte (fix 06-19 `pred` w quick_picks + 07-06 `GROQ_TIP_OVERRIDE` ON — model wybiera, LLM tylko analiza). Teraz faza **PASYWNA**: zbieramy świeże settled (pipeline PC-off: cloud draft 07:30 + settle 06:00/21:30) i czekamy na progi decyzyjne. Dźwignie zbudowane flag-OFF czekają na flip: `SELECTION_MIN_CONF=65` (offline: pasmo 65%+ conf = 68% acc) i `LEAGUE_GATING=1` (odcina POL/ESP/FRA <50%). **INWARIANT NADRZĘDNY: żadnych nowych zmian λ/modelu aż progi osiągnięte** — zmiana teraz zaciemnia czy fixy działają.
 
-To blueprint **procesu powtarzalnego** (agent `footstats-calibration-reporter` + decyzje usera), nie kodowania.
+To blueprint **procesu powtarzalnego** (agent `footstats-model-analyst` (od 2026-11 zastępuje usuniętego `footstats-calibration-reporter`; skrypt: `scripts/calibration_monitor.py`) + decyzje usera), nie kodowania.
 
 ## INWARIANTY
 - Neon: READ-ONLY. Żadnych flipów flag bez decyzji usera. Żadnych zmian λ w fazie pasywnej.
 - Trend ogłaszamy od ~15 nowych settled (małe n = szum).
 - Każdy raport porównuj z poprzednim (STATUS.md / git log) — liczy się Δ, nie snapshot.
 
-## PROCES (cykl co 2-3 dni — agent `footstats-calibration-reporter`)
+## PROCES (cykl co 2-3 dni — agent `footstats-model-analyst` (od 2026-11 zastępuje usuniętego `footstats-calibration-reporter`; skrypt: `scripts/calibration_monitor.py`))
 
 ### Krok 1 — Monitor
 `python scripts/calibration_monitor.py` (Neon read-only). Zbierz: licznik fresh settled (≥06-19), accuracy System vs Pipeline, per-liga, output flip-advisora (`core/flip_advisor.py`).
