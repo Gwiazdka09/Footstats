@@ -13,21 +13,27 @@ meczów, 39 lig na 39 ujemne). Propozycje w stylu „value betting”, „Kelly 
 prawdopodobieństwach” albo „nowe cechy podniosą trafność” były już testowane — jeśli
 Gemini coś takiego zasugeruje, potrzebny jest pomiar out-of-sample, nie intuicja.
 
-- Backend: Python 3.12, FastAPI, Playwright (scraping), Groq (LLM tylko do analiz tekstowych).
-- Frontend: React + Vite + Tailwind v4 w `src/footstats/gui/`.
+- Backend: Python 3.12, FastAPI, Playwright (scraping), Groq (`openai/gpt-oss-120b`).
+  Groq jest wołany w potoku typów (`daily_agent._analizuj_groq` → `ai_analiza_pewniaczki`),
+  ale jego wybór nadpisuje model: guardy w `config.py` (sekcja C2) podmieniają tip na argmax modelu.
+  To dobre miejsce do przeglądu — czy żadna ścieżka nie przepuszcza surowego tipu LLM.
+- Frontend: GUI produkcyjne React + Vite + Tailwind v4 w `src/footstats/gui/` (Vercel).
+  Starszy panel Streamlit (`dashboard.py`, extra `dashboard`) i Brain Graph (vis-network) to narzędzia lokalne.
 - Prod: Cloud Run (API + Jobs 11:00 i 23:00), baza Supabase Postgres. Lokalnie SQLite do backtestów.
 - Język kodu i komentarzy: polski (nazwy funkcji często po polsku).
 
 ## Jak uruchomić testy bez sekretów
 
 ```bash
-pip install -e ".[api,ai,scraper]"
+pip install -e ".[api,ai,scraper,dev]"
 DATABASE_URL="" FOOTBALL_API_KEY=test APISPORTS_KEY=test BZZOIRO_KEY=test GROQ_API_KEY=test \
   python -m pytest tests/ -q
 ```
 
-Pusty `DATABASE_URL` kieruje wszystko do lokalnego SQLite. Plik `.env` nie jest w repo
-i nie jest potrzebny do testów; wzór zmiennych jest w `.env.example`.
+Pusty `DATABASE_URL` **wyłącza** produkcyjnego Postgresa (nie ma cichego przełączenia na SQLite):
+`utils/db._get_pool()` rzuca wtedy `RuntimeError`, a testy dotykające bazy mają ją podmienioną
+w fixture'ach. `tests/conftest.py` przerywa całą sesję, jeśli `DATABASE_URL` wskazuje produkcję.
+Plik `.env` nie jest w repo i nie jest potrzebny do testów; wzór zmiennych jest w `.env.example`.
 
 ## Na co warto patrzeć (tu szukamy pomocy)
 
