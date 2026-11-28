@@ -27,7 +27,7 @@ Ja = orchestrator (sam planuję). Workflow feature: subagent-driven-development 
 - `footstats-coder` (sonnet) — implementer 1 task, TDD, commit.
 - `footstats-reviewer` (opus) — spec + quality review.
 - `footstats-data-guard` (sonnet) — guard: prod Neon writes / Telegram spam / lookahead.
-- `footstats-model-analyst` (opus) — walk-forward, kalibracja, A/B, λ (Poisson/Dixon-Coles).
+- `footstats-model-analyst` (opus) — walk-forward, kalibracja, A/B, λ (Poisson/Dixon-Coles); też cykliczny raport kalibracji BP-02 (`scripts/calibration_monitor.py`).
 - `footstats-explorer` (haiku) — read-only lokalizator kodu (tani, oszczędza kontekst).
 - `footstats-debugger` (opus) — root-cause hunt (np. live≪offline: Groq/settlement).
 - `footstats-scribe` (sonnet) — kronikarz sesji: TODO→CHANGELOG, STATUS refresh, commit docs.
