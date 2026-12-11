@@ -23,9 +23,11 @@ Lang: PL. Context: Soccer predictions (Poisson + RAG + LLM).
   Nowa kontrola poprawności = alarm końcowy w `core/alarmy_jakosci`, nie kolejny test jednostkowy.
 
 ## Współpraca z Gemini (Antigravity)
-`docs/gemini_review.md` = tablica znalezisk Gemini (`G-<moduł>-<nr>`, status OTWARTE). Na prośbę
-„sprawdź uwagi Gemini”: zweryfikuj każde OTWARTE w kodzie (skill receiving-code-review), ustaw
-POTWIERDZONE / ODRZUCONE — powód z plik:linia / NAPRAWIONE — PR #nr. Fix = gałąź + PR. Protokół: `GEMINI.md`.
+Ja (Claude) = główny programista. Gemini = druga perspektywa: recenzja + własne pomysły.
+`docs/gemini_review.md` = tablica: znaleziska `G-<moduł>-<nr>` (OTWARTE) i pomysły `P-<moduł>-<nr>` (NOWY).
+Na prośbę „sprawdź uwagi Gemini”: zweryfikuj każde OTWARTE w kodzie (skill receiving-code-review), ustaw
+POTWIERDZONE / ODRZUCONE — powód z plik:linia / NAPRAWIONE — PR #nr. Pomysły oceń uczciwie, nie odrzucaj
+z automatu: PRZYJĘTY — PR #nr / ODŁOŻONY / ODRZUCONY — dlaczego. Fix = gałąź + PR. Protokół: `GEMINI.md`.
 
 ## Subagent team (.claude/agents/)
 Ja = orchestrator (sam planuję). Workflow feature: subagent-driven-development (plan→coder→reviewer, 2-stage review, branch+TDD+commit per task).

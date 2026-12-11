@@ -53,11 +53,18 @@ Mniej przydatne: kosmetyka stylu, zmiana nazw na angielskie, przepisywanie dzia�
 
 ## Współpraca z Claude (Antigravity)
 
-Gemini recenzuje, Claude (Claude Code) weryfikuje i naprawia. Wspólna tablica: `docs/gemini_review.md`.
+**Role:** Claude (Claude Code) jest głównym programistą — pisze kod, decyduje o implementacji,
+robi PR-y. Gemini jest drugą parą oczu: patrzy z innej perspektywy, wyłapuje to, co główny
+programista przeoczył, i **przynosi własne pomysły** — nie tylko błędy. Wspólna tablica: `docs/gemini_review.md`.
 
-1. Gemini: `/review-modul <moduł>` → dopisuje znaleziska `G-<moduł>-<nr>` ze statusem `OTWARTE`.
+1. Gemini: `/review-modul <moduł>` → dopisuje znaleziska `G-<moduł>-<nr>` ze statusem `OTWARTE`
+   oraz pomysły `P-<moduł>-<nr>` ze statusem `NOWY` (ulepszenia, uproszczenia, inne podejście,
+   rzeczy, których brakuje). Pomysł może być śmiały — ale z uzasadnieniem i miejscem w kodzie.
 2. Claude: sprawdza każde w kodzie i zmienia status na `POTWIERDZONE`, `ODRZUCONE — <powód z plik:linia>`
-   albo `NAPRAWIONE — PR #<nr>`. Poprawki tylko przez gałąź + PR.
+   albo `NAPRAWIONE — PR #<nr>`. Pomysły ocenia: `PRZYJĘTY — PR #<nr>`, `ODŁOŻONY — <dlaczego>`
+   albo `ODRZUCONY — <dlaczego>`. Poprawki tylko przez gałąź + PR.
+   Pomysły dotyczące modelu predykcji podlegają zasadom odmrożenia z `CLAUDE.md` (tylko 1X2,
+   podwójna szansa, O/U, BTTS; jedna zmiana na 1–2 tygodnie, pomiar przed wdrożeniem).
 3. Gemini: `/sprawdz-claude <twierdzenie | nr PR>` → weryfikuje twierdzenia i PR-y Claude'a.
 
 Żaden nie zmienia statusu cudzego znaleziska bez dowodu z kodu. Oszczędzanie limitu:

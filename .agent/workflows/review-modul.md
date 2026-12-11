@@ -49,7 +49,8 @@ Nie czytaj plików spoza zakresu, chyba że musisz sprawdzić jedną konkretną 
    pomylone jednostki/procenty, ciche łapanie wyjątków (`except: pass`).
 2. Wyciek przyszłości (lookahead): użycie wyniku meczu lub danych spoza daty predykcji.
 3. Ryzyka danych: zapis do produkcyjnej bazy, duplikaty, brak walidacji wejścia.
-4. Maksymalnie 3 propozycje ulepszeń z realnym zyskiem (nie styl).
+4. Twoje własne pomysły (maks. 3): spójrz z innej perspektywy niż główny programista (Claude).
+   Ulepszenia, prostsze podejście, brakujące funkcje, lepsza architektura — z realnym zyskiem, nie styl.
 
 Każde znalezisko MUSI mieć: `plik:linia`, cytat 1–3 linii kodu, dlaczego to błąd,
 pewność (wysoka/średnia/niska). Bez cytatu = nie zgłaszaj.
@@ -68,6 +69,17 @@ Format jednego znaleziska (Claude go czyta i weryfikuje — trzymaj się dokład
 - Kod: `<cytat 1–3 linii>`
 - Problem: <dlaczego to błąd>
 - Pewność: wysoka/średnia/niska
+```
+
+Format pomysłu:
+
+```
+### P-<MODUŁ>-<nr> · <krótki tytuł>
+- Status: NOWY
+- Miejsce: plik.py:123 (albo „nowy moduł”)
+- Pomysł: <co zmienić / dodać>
+- Zysk: <co to da i jak to zmierzyć>
+- Koszt/ryzyko: <mały/średni/duży + dlaczego>
 ```
 
 Numeruj od 1 w obrębie modułu. Nie zmieniaj statusów cudzych wpisów.
