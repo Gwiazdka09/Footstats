@@ -22,6 +22,11 @@ Lang: PL. Context: Soccer predictions (Poisson + RAG + LLM).
   nie pokazują się w GUI poza kreatorem „Stwórz Kupon”; do kuponów liga trafia dopiero po pomiarze.
   Nowa kontrola poprawności = alarm końcowy w `core/alarmy_jakosci`, nie kolejny test jednostkowy.
 
+## Współpraca z Gemini (Antigravity)
+`docs/gemini_review.md` = tablica znalezisk Gemini (`G-<moduł>-<nr>`, status OTWARTE). Na prośbę
+„sprawdź uwagi Gemini”: zweryfikuj każde OTWARTE w kodzie (skill receiving-code-review), ustaw
+POTWIERDZONE / ODRZUCONE — powód z plik:linia / NAPRAWIONE — PR #nr. Fix = gałąź + PR. Protokół: `GEMINI.md`.
+
 ## Subagent team (.claude/agents/)
 Ja = orchestrator (sam planuję). Workflow feature: subagent-driven-development (plan→coder→reviewer, 2-stage review, branch+TDD+commit per task).
 - `footstats-coder` (sonnet) — implementer 1 task, TDD, commit.

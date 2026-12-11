@@ -1,0 +1,47 @@
+# Pliki, których agent Antigravity (Gemini) ma NIE czytać — oszczędza limit tokenów.
+# Składnia jak .gitignore.
+
+# Dane i bazy (parquet/db/json z danymi meczowymi — duże, nie są kodem)
+data/
+*.db
+*.sqlite
+*.parquet
+*.csv
+
+# Środowiska, cache, buildy
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+node_modules/
+dist/
+build/
+*.egg-info/
+
+# Logi
+logs/
+*.log
+
+# Archiwa i historyczne dokumenty (nieaktualne — wprowadzają w błąd przy analizie)
+docs/archive/
+docs/roasts/
+scripts/archive/
+
+# Grafiki i binaria
+assets/
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.pdf
+
+# Konfiguracja innych narzędzi AI
+.claude/
+.vexp/
+
+# Sekrety
+.env
+.env.*

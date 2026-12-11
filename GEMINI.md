@@ -51,6 +51,18 @@ Najcenniejsze znaleziska to:
 
 Mniej przydatne: kosmetyka stylu, zmiana nazw na angielskie, przepisywanie działających modułów.
 
+## Współpraca z Claude (Antigravity)
+
+Gemini recenzuje, Claude (Claude Code) weryfikuje i naprawia. Wspólna tablica: `docs/gemini_review.md`.
+
+1. Gemini: `/review-modul <moduł>` → dopisuje znaleziska `G-<moduł>-<nr>` ze statusem `OTWARTE`.
+2. Claude: sprawdza każde w kodzie i zmienia status na `POTWIERDZONE`, `ODRZUCONE — <powód z plik:linia>`
+   albo `NAPRAWIONE — PR #<nr>`. Poprawki tylko przez gałąź + PR.
+3. Gemini: `/sprawdz-claude <twierdzenie | nr PR>` → weryfikuje twierdzenia i PR-y Claude'a.
+
+Żaden nie zmienia statusu cudzego znaleziska bez dowodu z kodu. Oszczędzanie limitu:
+`.antigravityignore`, workflowy w `.agent/workflows/`, skille w `.agent/skills/`.
+
 ## Zasady
 
 - **Nie pushuj na `main`.** Gałąź + pull request; CI (testy, mypy, skan CVE) musi być zielone.
