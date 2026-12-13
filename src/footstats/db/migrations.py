@@ -576,22 +576,9 @@ def _zajmij_migracje(conn, version: int) -> bool:
     return wiersz is None
 
 
-def run_migrations() -> None:
-    """Apply pending migrations for the detected DB dialect. Safe to call on every startup.
-
-    Nieudana migracja rzuca wyjątek, nie zapisuje wersji i zostanie ponowiona
-    przy następnym starcie.
-    """
+def _zastosuj_migracje(dialect: Literal["sqlite", "postgresql"], applied: set[int]) -> None:
+    """Wykonuje po kolei brakujące migracje, każdą w osobnej transakcji."""
     from footstats.utils.db import connect
-
-    with connect() as conn:
-        dialect = _detect_dialect(conn)
-        _log.info("Detected dialect: %s", dialect)
-        _ensure_migrations_table(conn, dialect)
-        applied: set[int] = {
-            r["version"]
-            for r in conn.execute("SELECT version FROM schema_migrations").fetchall()
-        }
 
     migrations = _get_migrations_for_dialect(dialect)
     for version, description, statements in migrations:
@@ -616,9 +603,32 @@ def run_migrations() -> None:
         if version == 1:
             seed_admin_user()
 
-    if dialect == "postgresql":
-        with connect() as conn:
-            _utwardz_supabase(conn)
+
+def run_migrations() -> None:
+    """Apply pending migrations for the detected DB dialect. Safe to call on every startup.
+
+    Nieudana migracja rzuca wyjątek, nie zapisuje wersji i zostanie ponowiona
+    przy następnym starcie.
+    """
+    from footstats.utils.db import connect
+
+    with connect() as conn:
+        dialect = _detect_dialect(conn)
+        _log.info("Detected dialect: %s", dialect)
+        _ensure_migrations_table(conn, dialect)
+        applied: set[int] = {
+            r["version"]
+            for r in conn.execute("SELECT version FROM schema_migrations").fetchall()
+        }
+
+    try:
+        _zastosuj_migracje(dialect, applied)
+    finally:
+        # Także po nieudanej migracji: tabele z wcześniejszych wersji nie mogą
+        # zostać bez RLS tylko dlatego, że późniejsza padła.
+        if dialect == "postgresql":
+            with connect() as conn:
+                _utwardz_supabase(conn)
 
     _log.info("All migrations up to date.")
 

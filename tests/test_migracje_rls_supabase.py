@@ -181,3 +181,19 @@ def test_run_migrations_sqlite_nic_nie_wysyla(tmp_path, monkeypatch):
     monkeypatch.setattr(mig, "_get_migrations_for_dialect", lambda d: [])
     mig.run_migrations()
     assert wywolano == []
+
+
+def test_utwardzenie_rusza_takze_po_nieudanej_migracji(monkeypatch):
+    """Tabele z wcześniejszych migracji nie mogą zostać bez RLS, gdy późniejsza padnie."""
+    errors = pytest.importorskip("psycopg2.errors")
+    utwardzono: list[int] = []
+
+    def _padnij(*_a):
+        raise errors.UndefinedTable("brak tabeli")
+
+    monkeypatch.setattr("footstats.utils.db.connect", lambda *a, **k: _PgConn())
+    monkeypatch.setattr(mig, "_zastosuj_migracje", _padnij)
+    monkeypatch.setattr(mig, "_utwardz_supabase", lambda c: utwardzono.append(1))
+    with pytest.raises(errors.UndefinedTable):
+        mig.run_migrations()
+    assert utwardzono == [1]
