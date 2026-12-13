@@ -68,7 +68,7 @@ programista przeoczył, i **przynosi własne pomysły** — nie tylko błędy. W
 3. Gemini: `/sprawdz-claude <twierdzenie | nr PR>` → weryfikuje twierdzenia i PR-y Claude'a.
 
 Żaden nie zmienia statusu cudzego znaleziska bez dowodu z kodu. Oszczędzanie limitu:
-`.antigravityignore`, workflowy w `.agent/workflows/`, skille w `.agent/skills/`.
+skille (w tym komendy `/review-modul` i `/sprawdz-claude`) w `.agents/skills/`.
 
 ## Zasady
 

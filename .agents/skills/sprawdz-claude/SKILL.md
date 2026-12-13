@@ -1,5 +1,6 @@
 ---
-description: Weryfikacja JEDNEGO twierdzenia Claude'a albo jego pull requesta. Użycie: /sprawdz-claude <cytat twierdzenia | numer PR>
+name: sprawdz-claude
+description: Używaj TYLKO, gdy użytkownik wpisze /sprawdz-claude. Weryfikacja JEDNEGO twierdzenia Claude'a albo jego pull requesta. Użycie: /sprawdz-claude <cytat twierdzenia | numer PR>
 ---
 
 # Sprawdź Claude'a (tryb oszczędny)
@@ -20,5 +21,5 @@ Jeśli brak argumentu — zapytaj o niego i NIC więcej nie rób.
 Dla twierdzenia (maks. 5 linii):
 `PRAWDA / FAŁSZ / NIE DA SIĘ SPRAWDZIĆ` + `plik:linia` + cytat kodu + jedno zdanie uzasadnienia.
 
-Dla PR: znaleziska w formacie z `review-modul.md` (`### G-PR<nr>-<n> · …`, status OTWARTE),
+Dla PR: znaleziska w formacie z `.agents/skills/review-modul/SKILL.md` (`### G-PR<nr>-<n> · …`, status OTWARTE),
 dopisane do `docs/gemini_review.md` pod nagłówkiem `## PR #<nr>`. W czacie maks. 10 linii.

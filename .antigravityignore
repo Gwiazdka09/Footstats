@@ -1,4 +1,6 @@
 # Pliki, których agent Antigravity (Gemini) ma NIE czytać — oszczędza limit tokenów.
+# UWAGA: obsługa tego pliku NIE jest potwierdzona w dokumentacji Antigravity (stan 2026-12-13).
+# Pewne wykluczenia są wpisane wprost w `.agents/skills/review-modul/SKILL.md`.
 # Składnia jak .gitignore.
 
 # Dane i bazy (parquet/db/json z danymi meczowymi — duże, nie są kodem)

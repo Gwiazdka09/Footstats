@@ -1,5 +1,6 @@
 ---
-description: Oszczędny przegląd JEDNEGO modułu Footstats (błędy logiki, lookahead, ryzyka danych). Użycie: /review-modul <moduł>, np. /review-modul api albo /review-modul core-2
+name: review-modul
+description: Używaj TYLKO, gdy użytkownik wpisze /review-modul. Oszczędny przegląd JEDNEGO modułu Footstats (błędy logiki, lookahead, ryzyka danych). Użycie: /review-modul <moduł>, np. /review-modul api albo /review-modul core-2
 ---
 
 # Przegląd jednego modułu (tryb oszczędny)
@@ -42,6 +43,8 @@ Nie czytaj plików spoza zakresu, chyba że musisz sprawdzić jedną konkretną 
 3. Zanim przeczytasz cały plik — grep po interesujących miejscach, czytaj tylko fragmenty.
 4. Nie czytaj testów, plików .md ani komentarzy jako źródła prawdy. Komentarze mogą kłamać — liczy się kod.
 5. Nie uruchamiaj kodu ani testów. Nie edytuj kodu.
+6. Nie czytaj i nie przeszukuj: `data/`, `assets/`, `logs/`, `docs/archive/`, `docs/roasts/`,
+   `scripts/archive/`, `.claude/`, `.env*`, plików `*.db`, `*.parquet`, `*.csv`.
 
 ## Czego szukać (w tej kolejności)
 
