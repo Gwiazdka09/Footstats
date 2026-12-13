@@ -274,3 +274,22 @@ def test_bez_tokenu_odrzucone(baza):
     })
     assert r.status_code in (401, 403)
     assert baza["conn"].zawierajace("INSERT INTO coupons") == []
+
+
+# ── daty poszczególnych nóg ─────────────────────────────────────────────────
+
+def test_noga_zachowuje_swoj_dzien_a_kupon_bierze_najwczesniejszy(naglowki, baza):
+    nogi = [{**_noga(), "match_date": "2026-08-05"},
+            {**_noga(home="Wisla", away="Cracovia"), "match_date": "2026-08-03T18:00"}]
+    assert _postaw(naglowki, selections=nogi).status_code == 200
+    _, params = baza["conn"].zawierajace("INSERT INTO coupons")[0]
+    zapisane = next(json.loads(p) for p in params if str(p).startswith("["))
+    assert [n["match_date"] for n in zapisane] == ["2026-08-05", "2026-08-03"]
+    assert "2026-08-03" in params
+    assert "2026-08-02" not in params
+
+
+def test_bledna_data_nogi_odrzucona(naglowki, baza):
+    r = _postaw(naglowki, selections=[{**_noga(), "match_date": "jutro"}])
+    assert r.status_code in (400, 422)
+    assert not baza["conn"].zawierajace("INSERT INTO coupons")

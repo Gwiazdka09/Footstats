@@ -29,6 +29,7 @@ import psycopg2
 log = logging.getLogger(__name__)
 
 from footstats.core import match_linker
+from footstats.core.bankroll import zmien_saldo
 from footstats.core.coupon_tracker import wyplata_po_podatku
 from footstats.scrapers.sources.espn_stats import statystyki_meczu
 from footstats.utils.betting import (
@@ -239,6 +240,22 @@ def _okno_nogi(leg: dict, mdate: str) -> tuple[str, int]:
     srodek = baza + timedelta(days=(_OKNO_NOGI_DO_PRZODU - _OKNO_NOGI_WSTECZ) // 2)
     tolerancja = (_OKNO_NOGI_DO_PRZODU + _OKNO_NOGI_WSTECZ + 1) // 2
     return srodek.isoformat(), tolerancja
+
+
+# Typy kuponów, które przy zapisie zdejmują stawkę z salda: kreator
+# (`POST /api/coupon/place`) i kupon agenta (`daily_io`). Dziennik i kupony
+# systemowe salda nie ruszają, więc nie ma im czego zwracać.
+_TYPY_ZE_STAWKA_Z_SALDA = ("accumulator", "A")
+
+
+def _zwroc_stawke(conn, row) -> None:
+    """Oddaje stawkę anulowanego kuponu, w tej samej transakcji co zmiana statusu."""
+    stake = row["stake_pln"]
+    if row["kupon_type"] not in _TYPY_ZE_STAWKA_Z_SALDA or not stake or row["user_id"] is None:
+        return
+    if zmien_saldo(conn, row["user_id"], stake, "REFUND", f"Kupon #{row['id']} VOID") is None:
+        log.warning("Kupon #%s VOID, brak bankroll_state dla user_id=%s — zwrot pominięty",
+                    row["id"], row["user_id"])
 
 
 def _najpozniejsza_data(legs: list, mdate: str) -> str:
@@ -602,7 +619,7 @@ def settle_active_coupons(
 
     with _connect() as conn:
         rows = conn.execute(
-            """SELECT id, legs_json, total_odds, stake_pln, match_date_first, user_id
+            """SELECT id, legs_json, total_odds, stake_pln, match_date_first, user_id, kupon_type
                FROM coupons
                WHERE status = 'ACTIVE' AND match_date_first <= ?
                  AND (kupon_type IS NULL OR kupon_type <> 'manual')""",
@@ -639,7 +656,8 @@ def settle_active_coupons(
             # Wiek kuponu — decyzja VOID zapada PO nieudanej próbie rozliczenia (nie przed),
             # żeby kupon z dopiero-dostępnym wynikiem zdążył się rozliczyć zamiast zniknąć.
             try:
-                leg_date = datetime.fromisoformat(match_date).date()
+                # Wiek liczymy od OSTATNIEGO meczu kuponu, nie od pierwszego.
+                leg_date = datetime.fromisoformat(_najpozniejsza_data(legs, match_date)).date()
                 too_old = (today - leg_date).days >= VOID_AFTER_DAYS
             except (ValueError, TypeError):
                 # NAJGROZNIEJSZY z trzech: `too_old = False` znaczy "jeszcze nie czas
@@ -666,8 +684,11 @@ def settle_active_coupons(
                         home, away = mecz.split(" - ", 1)
                     home, away = home.strip(), away.strip()
 
-                # 4 źródła wyników, kolejno mdate i mdate+1 (przesuniety terminarz)
-                res = _find_leg_result(home, away, mdate, fixtures_cache, fdb_cache, api_key, fdb_key)
+                # 4 źródła wyników, kolejno dzień meczu i dzień później (przesuniety
+                # terminarz). Noga ma własną datę — bez niej mecz rozgrywany 2+ dni po
+                # pierwszym nigdy nie dostawał wyniku i kupon kończył jako VOID.
+                data_nogi = str(_data_poprawna(leg.get("match_date")) or mdate)
+                res = _find_leg_result(home, away, data_nogi, fixtures_cache, fdb_cache, api_key, fdb_key)
 
                 correct = oblicz_tip_correct(leg["tip"], res)
                 leg_results.append(correct)
@@ -706,6 +727,8 @@ def settle_active_coupons(
                                 " legs_json=? WHERE id=? AND status='ACTIVE'",
                                 (json.dumps(updated_legs, ensure_ascii=False), coupon_id),
                             )
+                            if (cur.rowcount or 0) == 1:
+                                _zwroc_stawke(conn, row)
                         if (cur.rowcount or 0) == 0:
                             log.info("Kupon #%s rozliczony równolegle — pomijam VOID", coupon_id)
                             continue
@@ -725,6 +748,8 @@ def settle_active_coupons(
                                 "UPDATE coupons SET status='VOID', settled_at=CURRENT_TIMESTAMP"
                                 " WHERE id=? AND status='ACTIVE'", (coupon_id,)
                             )
+                            if (cur.rowcount or 0) == 1:
+                                _zwroc_stawke(conn, row)
                         if (cur.rowcount or 0) == 0:
                             log.info("Kupon #%s rozliczony równolegle — pomijam VOID", coupon_id)
                             continue
@@ -757,7 +782,7 @@ def settle_active_coupons(
                     try:
                         with _connect() as conn:
                             conn.execute(
-                                "UPDATE coupons SET legs_json=? WHERE id=?",
+                                "UPDATE coupons SET legs_json=? WHERE id=? AND status='ACTIVE'",
                                 (json.dumps(updated_legs, ensure_ascii=False), coupon_id),
                             )
                     except (OSError, ValueError) as e:
@@ -771,7 +796,7 @@ def settle_active_coupons(
                 # Dwa warunki, bo pytaja o dwie rozne rzeczy: `czeka_zbyt_dlugo` —
                 # czy wynik POWINNISMY juz miec; `czeka_na_wynik_osiagalny` — czy
                 # jeszcze jest szansa, ze zrodlo go odda.
-                if czeka_zbyt_dlugo(mdate) and czeka_na_wynik_osiagalny(updated_legs):
+                if czeka_zbyt_dlugo(_najpozniejsza_data(legs, mdate)) and czeka_na_wynik_osiagalny(updated_legs):
                     stats["czekajace_w_zasiegu"] += 1
                 if verbose:
                     print(f"  [PARTIAL] Kupon #{coupon_id} — czekam na brakujące wyniki\n")
@@ -816,30 +841,8 @@ def settle_active_coupons(
                         if settled_now and all_correct and payout > 0 and owner_uid is not None:
                             # Kredytuj WŁAŚCICIELA kuponu (nie MAX(id)!), brutto/przed
                             # podatkiem, 100% — spójnie z evening_agent.credit_win.
-                            cur_balance = conn.execute(
-                                "SELECT balance FROM bankroll_state WHERE user_id=?",
-                                (owner_uid,),
-                            ).fetchone()
-                            if cur_balance:
-                                new_balance = round(cur_balance["balance"] + payout, 2)
-                                conn.execute(
-                                    "UPDATE bankroll_state SET balance=?, updated_at=? WHERE user_id=?",
-                                    (new_balance, datetime.now().isoformat(), owner_uid),
-                                )
-                                conn.execute(
-                                    "INSERT INTO bankroll_history "
-                                    "(timestamp, change_pln, new_balance, type, description, user_id) "
-                                    "VALUES (?,?,?,?,?,?)",
-                                    (
-                                        datetime.now().isoformat(),
-                                        payout,
-                                        new_balance,
-                                        "WIN",
-                                        f"Kupon #{coupon_id} WON",
-                                        owner_uid,
-                                    ),
-                                )
-                            else:
+                            if zmien_saldo(conn, owner_uid, payout, "WIN",
+                                           f"Kupon #{coupon_id} WON") is None:
                                 # D7: WON bez wiersza bankroll_state — nie może przejść w ciszy
                                 log.warning(
                                     "Kupon #%s WON, brak bankroll_state dla user_id=%s — kredyt pominięty",
@@ -1110,7 +1113,9 @@ def settle_manual_coupons(dry_run: bool = False, verbose: bool = True) -> dict:
                         leg.get("tip", ""), wynik,
                         statystyki=_statystyki_nogi(
                             stat_cache, home, away,
-                            str(_data_poprawna(leg.get("match_date")) or mdate)))
+                            str(_data_poprawna(leg.get("match_date"))
+                                or _data_poprawna((lr.prediction or {}).get("match_date"))
+                                or mdate)))
                 if correct is None:
                     unresolved = True
                     continue

@@ -18,14 +18,16 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timedelta
+from functools import cache
 
 from footstats.utils.db import connect as _connect
 
 _log = logging.getLogger(__name__)
 
 
+@cache
 def _ensure_clv_column() -> None:
-    """Dodaje kolumnę clv_closing_odds jeśli nie istnieje."""
+    """Dodaje kolumnę clv_closing_odds jeśli nie istnieje. Raz na proces (blokada tabeli)."""
     with _connect() as conn:
         try:
             conn.execute(

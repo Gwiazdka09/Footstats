@@ -94,6 +94,8 @@ class SelectionItem(BaseModel):
     tip: str
     odds: float
     win_prob: float
+    # Dzień meczu; bez niego noga rozgrywana później niż pierwsza nie ma jak się rozliczyć.
+    match_date: Optional[str] = None
 
 
 class KellyRequest(BaseModel):
@@ -537,7 +539,10 @@ def place_coupon(req: PlaceCouponRequest, user_id: int = Depends(require_auth)):
             "place_coupon: total_odds od klienta (%s) różni się od wyliczonego (%s) — ignoruję",
             req.total_odds, total_odds,
         )
-    match_date = _data_iso(req.match_date) if req.match_date else None
+    daty_nog = [_data_iso(s.match_date) if s.match_date else None for s in req.selections]
+    znane_daty = [d for d in daty_nog if d]
+    match_date = min(znane_daty) if znane_daty else (
+        _data_iso(req.match_date) if req.match_date else None)
     if not req.stake_pln or req.stake_pln < 2.0:
         raise HTTPException(status_code=400, detail="Minimalna stawka to 2.00 PLN")
     with _connect() as conn:
@@ -554,8 +559,9 @@ def place_coupon(req: PlaceCouponRequest, user_id: int = Depends(require_auth)):
             return {"ok": True, "validated": True, "stake_pln": req.stake_pln}
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         legs_json = json.dumps(
-            [{"home": s.home, "away": s.away, "tip": s.tip, "odds": s.odds, "decision_score": int(s.win_prob)}
-             for s in req.selections],
+            [{"home": s.home, "away": s.away, "tip": s.tip, "odds": s.odds,
+              "decision_score": int(s.win_prob), **({"match_date": d} if d else {})}
+             for s, d in zip(req.selections, daty_nog)],
             ensure_ascii=False,
         )
         coupon_row = conn.execute(

@@ -40,24 +40,43 @@ def get_current_bankroll(user_id: int = 1) -> float:
         return row["balance"] if row else AGENT_BANKROLL
 
 
+def zmien_saldo(
+    conn, user_id: int, change: float, tx_type: str, description: str = ""
+) -> float | None:
+    """Jedyna ścieżka zmiany salda: atomowy UPDATE + wpis w historii, na PODANYM połączeniu.
+
+    Baza sama dodaje kwotę do bieżącego salda, więc równoległe postawienie i
+    rozliczenie kuponu nie nadpisują się nawzajem. Wołający trzyma transakcję,
+    dzięki czemu status kuponu i saldo zmieniają się razem albo wcale.
+    Zwraca nowe saldo albo None, gdy użytkownik nie ma wiersza w `bankroll_state`.
+    """
+    change = round(change, 2)
+    wiersze = conn.execute(
+        "UPDATE bankroll_state SET balance ="
+        " CASE WHEN ? = 'BET' AND balance + ? < 0 THEN 0 ELSE balance + ? END,"
+        " updated_at = CURRENT_TIMESTAMP WHERE user_id = ? RETURNING balance",
+        (tx_type, change, change, user_id),
+    ).fetchall()
+    if not wiersze:
+        return None
+    nowe = round(float(wiersze[0]["balance"]), 2)
+    conn.execute(
+        "INSERT INTO bankroll_history"
+        " (timestamp, change_pln, new_balance, type, description, user_id)"
+        " VALUES (CURRENT_TIMESTAMP, ?, ?, ?, ?, ?)",
+        (change, nowe, tx_type, description, user_id),
+    )
+    return nowe
+
+
 def update_bankroll(change: float, tx_type: str, description: str = "", user_id: int = 1) -> float:
     """Aktualizuje balans o 'change'. tx_type: 'BET', 'WIN', 'REFUND', 'MANUAL'."""
     init_bankroll_tables(user_id)
     with _connect() as conn:
-        current = get_current_bankroll(user_id)
-        new_balance = current + change
-        if new_balance < 0 and tx_type == "BET":
-            new_balance = 0
-        conn.execute(
-            "UPDATE bankroll_state SET balance = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
-            (new_balance, user_id),
-        )
-        conn.execute(
-            "INSERT INTO bankroll_history (change_pln, new_balance, type, description, user_id)"
-            " VALUES (?, ?, ?, ?, ?)",
-            (change, new_balance, tx_type, description, user_id),
-        )
-        return new_balance
+        nowe = zmien_saldo(conn, user_id, change, tx_type, description)
+    if nowe is None:
+        raise RuntimeError(f"Brak wiersza bankroll_state dla user_id={user_id}")
+    return nowe
 
 
 def process_bet(stake: float, description: str = "", user_id: int = 1) -> float:
@@ -126,11 +145,14 @@ def get_daily_loss(user_id: int = 1) -> float:
 
 
 def check_daily_stop_loss(user_id: int = 1) -> bool:
-    """True jeśli dzienna strata przekroczyła DAILY_MAX_LOSS_PCT bankrolla."""
+    """True jeśli dzienna strata przekroczyła DAILY_MAX_LOSS_PCT bankrolla.
+
+    Dzień bez strat nigdy nie jest stop-lossem — przy saldzie 0 limit też wynosi 0.
+    """
     bankroll = get_current_bankroll(user_id)
     daily_loss = get_daily_loss(user_id)
     limit = bankroll * DAILY_MAX_LOSS_PCT
-    return daily_loss >= limit
+    return daily_loss > 0 and daily_loss >= limit
 
 
 def get_loss_streak(user_id: int = 1, n: int = 20) -> int:
