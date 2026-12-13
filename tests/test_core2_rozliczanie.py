@@ -121,6 +121,14 @@ def test_kupon_nie_jest_anulowany_gdy_ostatni_mecz_swiezy(baza):
     assert _stan(baza, kupon_id)[0] == "ACTIVE"
 
 
+def test_mecz_z_przyszlosci_nie_zuzywa_limitu_api(baza, monkeypatch):
+    _kupon(baza, _noga(match_date=_dzien(1)), _noga("Lille", match_date=_dzien(-2)), pierwszy=1)
+    szukane = []
+    monkeypatch.setattr(cs, "_find_leg_result", lambda h, *a: szukane.append(h) or "2-0")
+    _rozlicz()
+    assert szukane == ["PSG"]
+
+
 def test_czesciowy_zapis_nie_nadpisuje_rozliczonego_kuponu(baza, monkeypatch):
     kupon_id = _kupon(baza, _noga(), _noga("Lille"), pierwszy=1)
 
@@ -190,4 +198,26 @@ def test_ddl_raz_na_proces_ale_ponawiane_po_bledzie(monkeypatch, modul, nazwa):
         funkcja()
     funkcja()
     funkcja()
+    assert len(proby) == 2
+
+
+def test_blad_dodawania_kolumny_clv_nie_jest_zapamietany_jako_sukces(monkeypatch):
+    proby = []
+
+    class Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def execute(self, sql, params=()):
+            proby.append(sql)
+            if len(proby) == 1:
+                raise RuntimeError("lock timeout")
+
+    monkeypatch.setattr(clv, "_connect", Conn)
+    with pytest.raises(RuntimeError):
+        clv._ensure_clv_column()
+    clv._ensure_clv_column()
     assert len(proby) == 2

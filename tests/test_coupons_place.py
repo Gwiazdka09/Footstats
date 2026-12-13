@@ -289,7 +289,8 @@ def test_noga_zachowuje_swoj_dzien_a_kupon_bierze_najwczesniejszy(naglowki, baza
     assert "2026-08-02" not in params
 
 
-def test_bledna_data_nogi_odrzucona(naglowki, baza):
-    r = _postaw(naglowki, selections=[{**_noga(), "match_date": "jutro"}])
+@pytest.mark.parametrize("dzien", ["jutro", "2999-01-01"])
+def test_bledna_lub_odlegla_data_nogi_odrzucona(naglowki, baza, dzien):
+    r = _postaw(naglowki, selections=[{**_noga(), "match_date": dzien}])
     assert r.status_code in (400, 422)
     assert not baza["conn"].zawierajace("INSERT INTO coupons")

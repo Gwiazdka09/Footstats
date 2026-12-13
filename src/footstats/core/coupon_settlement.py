@@ -687,8 +687,10 @@ def settle_active_coupons(
                 # 4 źródła wyników, kolejno dzień meczu i dzień później (przesuniety
                 # terminarz). Noga ma własną datę — bez niej mecz rozgrywany 2+ dni po
                 # pierwszym nigdy nie dostawał wyniku i kupon kończył jako VOID.
-                data_nogi = str(_data_poprawna(leg.get("match_date")) or mdate)
-                res = _find_leg_result(home, away, data_nogi, fixtures_cache, fdb_cache, api_key, fdb_key)
+                dzien = _data_poprawna(leg.get("match_date"))
+                # Mecz z przyszłości nie ma wyniku — nie wydajemy na niego limitu API.
+                res = None if dzien and dzien > today else _find_leg_result(
+                    home, away, str(dzien or mdate), fixtures_cache, fdb_cache, api_key, fdb_key)
 
                 correct = oblicz_tip_correct(leg["tip"], res)
                 leg_results.append(correct)

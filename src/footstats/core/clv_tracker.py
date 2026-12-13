@@ -27,14 +27,15 @@ _log = logging.getLogger(__name__)
 
 @cache
 def _ensure_clv_column() -> None:
-    """Dodaje kolumnę clv_closing_odds jeśli nie istnieje. Raz na proces (blokada tabeli)."""
+    """Dodaje kolumnę clv_closing_odds jeśli nie istnieje. Raz na proces (blokada tabeli).
+
+    Błąd bazy idzie do wołającego: połknięty zostałby zapamiętany przez `cache`
+    jako sukces i kolumny brakowałoby do restartu procesu.
+    """
     with _connect() as conn:
-        try:
-            conn.execute(
-                "ALTER TABLE predictions ADD COLUMN clv_closing_odds REAL"
-            )
-        except Exception:  # noqa: BLE001 — DB-specific "column exists" errors vary by driver
-            pass
+        conn.execute(
+            "ALTER TABLE predictions ADD COLUMN IF NOT EXISTS clv_closing_odds DOUBLE PRECISION"
+        )
 
 
 def calculate_clv(bet_odds: float, closing_odds: float) -> float | None:

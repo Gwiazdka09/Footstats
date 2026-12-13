@@ -87,6 +87,10 @@ class AnalyzeRequest(BaseModel):
     match_ids: List[Union[int, str]]
 
 
+# Kreator pokazuje mecze na najbliższe dni; zapas na przełożone terminy.
+_MAX_DNI_DO_MECZU = 14
+
+
 class SelectionItem(BaseModel):
     match_id: Union[int, str]
     home: str
@@ -233,6 +237,16 @@ def _data_iso(wartosc: str) -> str:
     except ValueError:
         raise _blad_liczb("Data meczu musi być w formacie RRRR-MM-DD")
     return wartosc[:10]
+
+
+def _data_nogi(wartosc: Optional[str]) -> Optional[str]:
+    """Dzień meczu nogi z kreatora. Odległa data trzymałaby kupon otwarty bez końca."""
+    if not wartosc:
+        return None
+    dzien = _data_iso(wartosc)
+    if dzien > (datetime.now() + timedelta(days=_MAX_DNI_DO_MECZU)).strftime("%Y-%m-%d"):
+        raise _blad_liczb(f"Mecz może być najdalej za {_MAX_DNI_DO_MECZU} dni")
+    return dzien
 
 
 def _validate_manual_coupon(req: ManualCouponRequest) -> None:
@@ -539,7 +553,7 @@ def place_coupon(req: PlaceCouponRequest, user_id: int = Depends(require_auth)):
             "place_coupon: total_odds od klienta (%s) różni się od wyliczonego (%s) — ignoruję",
             req.total_odds, total_odds,
         )
-    daty_nog = [_data_iso(s.match_date) if s.match_date else None for s in req.selections]
+    daty_nog = [_data_nogi(s.match_date) for s in req.selections]
     znane_daty = [d for d in daty_nog if d]
     match_date = min(znane_daty) if znane_daty else (
         _data_iso(req.match_date) if req.match_date else None)
