@@ -17,7 +17,7 @@ Przejrzane pliki: `src/footstats/db/schema.py` (7809 B), `src/footstats/db/migra
 Pliki nieprzeczytane: brak (`src/footstats/db/__init__.py` ma 0 B).
 
 ### G-db-1 · `_exec_statements` połyka każdy błąd SQL i oznacza migrację jako wykonaną
-- Status: POTWIERDZONE (waga: wysoka) — sprawdzone uruchomieniem: brak tabeli i błąd składni przechodzą bez wyjątku (migrations.py:37-40), a wersja i tak trafia do `schema_migrations` (:563). Uwaga do naprawy: daily_agent.py:999-1000 i evening_agent.py:465-466 nie łapią `psycopg2.Error`, więc samo rzucenie wyjątku wywróci cały job
+- Status: NAPRAWIONE — PR #129 (waga: wysoka). sprawdzone uruchomieniem: brak tabeli i błąd składni przechodzą bez wyjątku (migrations.py:37-40), a wersja i tak trafia do `schema_migrations` (:563). Uwaga do naprawy: daily_agent.py:999-1000 i evening_agent.py:465-466 nie łapią `psycopg2.Error`, więc samo rzucenie wyjątku wywróci cały job
 - Miejsce: src/footstats/db/migrations.py:37-40 (oraz :15, :561-567)
 - Kod:
   ```python
@@ -30,7 +30,7 @@ Pliki nieprzeczytane: brak (`src/footstats/db/__init__.py` ma 0 B).
 - Pewność: wysoka
 
 ### G-db-2 · Nieprawidłowa składnia `ADD COLUMN IF NOT EXISTS` w migracjach SQLite
-- Status: POTWIERDZONE (waga: niska) — SQLite zwraca `near "EXISTS": syntax error`, kolumny `user_id` nie powstają. Bez skutku na produkcji: utils/db.py:143-145 łączy się wyłącznie z Postgresem, więc gałąź SQLite działa tylko w testach
+- Status: NAPRAWIONE — PR #129 (waga: niska). SQLite zwraca `near "EXISTS": syntax error`, kolumny `user_id` nie powstają. Bez skutku na produkcji: utils/db.py:143-145 łączy się wyłącznie z Postgresem, więc gałąź SQLite działa tylko w testach
 - Miejsce: src/footstats/db/migrations.py:77-86 (oraz :142)
 - Kod:
   ```python
@@ -67,7 +67,7 @@ Pliki nieprzeczytane: brak (`src/footstats/db/__init__.py` ma 0 B).
 - Pewność: wysoka
 
 ### G-db-5 · `_detect_dialect()` po dowolnym błędzie Postgresa przełącza runner na SQLite
-- Status: POTWIERDZONE częściowo (waga: niska) — zła klasyfikacja i brak `rollback()` są prawdą, ale migracje SQLite NIE ruszą na Postgresie: po błędzie SQL `_ensure_migrations_table` (migrations.py:549) pada na `InFailedSqlTransaction` (sprawdzone atrapą połączenia). Realny skutek: mylący komunikat zamiast prawdziwej przyczyny
+- Status: NAPRAWIONE — PR #129 (potwierdzone częściowo, waga: niska). zła klasyfikacja i brak `rollback()` są prawdą, ale migracje SQLite NIE ruszą na Postgresie: po błędzie SQL `_ensure_migrations_table` (migrations.py:549) pada na `InFailedSqlTransaction` (sprawdzone atrapą połączenia). Realny skutek: mylący komunikat zamiast prawdziwej przyczyny
 - Miejsce: src/footstats/db/migrations.py:43-49
 - Kod:
   ```python
@@ -93,7 +93,7 @@ Pliki nieprzeczytane: brak (`src/footstats/db/__init__.py` ma 0 B).
 - Pewność: wysoka
 
 ### P-db-1 · Transakcyjny advisory lock (`pg_advisory_xact_lock`) w `run_migrations()` zamiast wyścigów na `ALTER TABLE`
-- Status: PRZYJĘTY — PR do zrobienia, razem z G-db-1. Po wzięciu locka wersję trzeba sprawdzić ponownie w tej samej transakcji
+- Status: PRZYJĘTY — PR #129. Po wzięciu locka wersję trzeba sprawdzić ponownie w tej samej transakcji
 - Miejsce: src/footstats/db/migrations.py:542-578
 - Pomysł: Na początku wykonania pojedynczej migracji (albo całej pętli w jednej transakcji) na PostgreSQL wziąć `SELECT pg_advisory_xact_lock(<stały_klucz>)` i po uzyskaniu locka sprawdzić w `schema_migrations`, czy wersja nie została już zapisana przez równoległy kontener (API vs Cloud Run Job).
 - Zysk: Eliminuje równoczesne wyścigi na DDL/backfillach i pozwala bezpiecznie zawęzić `_exec_statements` wyłącznie do kodów „obiekt już istnieje” (`pgcode` `42701`/`42P07`/`42710`) bez ryzyka crashu przy równoległym starcie kontenerów. `pg_advisory_xact_lock` (zamiast sesyjnego) jest bezpieczny pod PgBouncer transaction-pooling.
