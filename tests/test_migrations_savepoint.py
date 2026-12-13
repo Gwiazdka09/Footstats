@@ -192,17 +192,18 @@ def test_migracje_sqlite_dokladaja_user_id(baza_sqlite: Path) -> None:
 
 
 class _PgZLockiem:
-    """Atrapa Postgresa: rywal kończy migrację, zanim dostaniemy blokadę."""
+    """Atrapa Postgresa: rywal (domyślnie) kończy migrację, zanim dostaniemy blokadę."""
 
-    def __init__(self) -> None:
+    def __init__(self, rywal_skonczyl: bool = True) -> None:
         self.calls: list[str] = []
         self.zablokowane = False
+        self.rywal_skonczyl = rywal_skonczyl
 
     def execute(self, sql: str, params: tuple = ()):
         self.calls.append(sql)
         if "pg_advisory_xact_lock" in sql:
             self.zablokowane = True
-        wiersze = [{"version": 1}] if self.zablokowane else []
+        wiersze = [{"version": 1}] if self.zablokowane and self.rywal_skonczyl else []
 
         class _Wynik:
             def fetchall(self) -> list[dict]:
@@ -249,3 +250,19 @@ def test_job_przezywa_blad_postgresa_w_migracjach(modul: str) -> None:
     zrodlo = (Path(mig.__file__).parents[1] / modul).read_text(encoding="utf-8")
     po_migracjach = zrodlo.split("        run_migrations()\n", 1)[1]
     assert "psycopg2.Error" in po_migracjach.splitlines()[0]
+
+
+def test_pg_po_blokadzie_wykonuje_migracje_gdy_rywala_nie_bylo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Druga połowa kontraktu: blokada ma szeregować, a nie pomijać zawsze."""
+    conn = _PgZLockiem(rywal_skonczyl=False)
+    monkeypatch.setattr(udb, "connect", lambda *a, **k: conn)
+    monkeypatch.setattr(mig, "_get_migrations_for_dialect", lambda d: [(1, "x", ["MOJE DDL"])])
+    monkeypatch.setattr(mig, "seed_admin_user", lambda: None)
+
+    mig.run_migrations()
+
+    blokada = next(i for i, sql in enumerate(conn.calls) if "pg_advisory_xact_lock" in sql)
+    assert blokada < conn.calls.index("MOJE DDL")
+    assert any("INSERT INTO schema_migrations" in sql for sql in conn.calls)
