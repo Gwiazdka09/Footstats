@@ -2,8 +2,8 @@
 
 Na PostgreSQL błędne zapytanie (np. kolumna już istnieje przy idempotentnym
 re-runie) abortuje CAŁĄ transakcję → następny INSERT do schema_migrations padłby
-→ crash startupu. SAVEPOINT per-statement izoluje błąd. Dodatkowo except musi
-łapać psycopg2.Error (nie tylko RuntimeError/ValueError/KeyError).
+→ crash startupu. SAVEPOINT per-statement izoluje błąd. Tolerowane jest WYŁĄCZNIE
+„obiekt już istnieje”; każdy inny błąd propaguje, a wersja nie zostaje zapisana.
 """
 import sqlite3
 from pathlib import Path
@@ -12,10 +12,15 @@ import pytest
 
 import footstats.db.migrations as mig
 import footstats.utils.db as udb
+from footstats.db.schema import SCHEMAT_BAZOWY
+
+
+def _juz_istnieje_sqlite(_msg: str = "") -> sqlite3.OperationalError:
+    return sqlite3.OperationalError("duplicate column name: x")
 
 
 class _FakeConn:
-    def __init__(self, fail_on=None, exc=ValueError):
+    def __init__(self, fail_on=None, exc=_juz_istnieje_sqlite):
         self.calls: list[str] = []
         self.fail_on = fail_on
         self.exc = exc
@@ -46,16 +51,29 @@ def test_pomija_puste_i_komentarze():
     assert "REAL SQL" in conn.calls
 
 
-def test_lapie_psycopg2_error():
-    psycopg2 = pytest.importorskip("psycopg2")
-    conn = _FakeConn(fail_on="BAD", exc=psycopg2.Error)
-    # NIE rzuca (psycopg2.Error w _DB_ERRORS)
-    mig._exec_statements(conn, ["BAD"], "postgresql")
+@pytest.mark.parametrize("nazwa", ["DuplicateColumn", "DuplicateTable", "DuplicateObject"])
+def test_pg_juz_istnieje_jest_tolerowane(nazwa: str) -> None:
+    errors = pytest.importorskip("psycopg2.errors")
+    conn = _FakeConn(fail_on="BAD", exc=getattr(errors, nazwa))
+    mig._exec_statements(conn, ["BAD", "GOOD"], "postgresql")
     assert "ROLLBACK TO SAVEPOINT mig_stmt" in conn.calls
+    assert "GOOD" in conn.calls
+
+
+@pytest.mark.parametrize(
+    "nazwa", ["UndefinedTable", "SyntaxError", "InsufficientPrivilege", "LockNotAvailable"]
+)
+def test_pg_realny_blad_propaguje(nazwa: str) -> None:
+    errors = pytest.importorskip("psycopg2.errors")
+    wyjatek = getattr(errors, nazwa)
+    conn = _FakeConn(fail_on="BAD", exc=wyjatek)
+    with pytest.raises(wyjatek):
+        mig._exec_statements(conn, ["BAD", "GOOD"], "postgresql")
+    assert "GOOD" not in conn.calls
 
 
 def test_nieoczekiwany_blad_propaguje():
-    # Błąd spoza _DB_ERRORS (np. TypeError) NIE jest cicho połykany.
+    # Błąd niezwiązany z bazą (np. TypeError) NIE jest cicho połykany.
     conn = _FakeConn(fail_on="BOOM", exc=TypeError)
     with pytest.raises(TypeError):
         mig._exec_statements(conn, ["BOOM"], "postgresql")
@@ -85,6 +103,11 @@ def baza_sqlite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
     monkeypatch.setattr(udb, "connect", _polacz)
     monkeypatch.setattr(mig, "seed_admin_user", lambda: None)
+    # Jak na produkcji: schemat bazowy powstaje PRZED migracjami.
+    with sqlite3.connect(sciezka) as conn:
+        conn.executescript(
+            SCHEMAT_BAZOWY.replace("SERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
+        )
     return sciezka
 
 
@@ -146,3 +169,83 @@ def test_wyscig_wpis_wersji_tuz_przed_insertem_nie_wywraca_startu(
 
     # Assert: jeden wiersz, nadal wpis rywala (ON CONFLICT nie nadpisuje)
     assert _liczba_wierszy_wersji(baza_sqlite, najwyzsza) == 1
+
+
+def test_nieudana_migracja_nie_zapisuje_wersji(
+    baza_sqlite: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    zla = [(1, "zla", ["CREATE TABLE czesc (id INTEGER)", "ALTER TABLE nie_ma ADD COLUMN x TEXT"])]
+    monkeypatch.setattr(mig, "_get_migrations_for_dialect", lambda d: zla)
+
+    with pytest.raises(sqlite3.OperationalError):
+        mig.run_migrations()
+
+    assert _liczba_wierszy_wersji(baza_sqlite, 1) == 0
+
+
+def test_migracje_sqlite_dokladaja_user_id(baza_sqlite: Path) -> None:
+    mig.run_migrations()
+    with sqlite3.connect(baza_sqlite) as conn:
+        for tabela in ("coupons", "bankroll_state", "bankroll_history", "bot_settings"):
+            kolumny = [w[1] for w in conn.execute(f"PRAGMA table_info({tabela})")]
+            assert kolumny.count("user_id") == 1, tabela
+
+
+class _PgZLockiem:
+    """Atrapa Postgresa: rywal kończy migrację, zanim dostaniemy blokadę."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.zablokowane = False
+
+    def execute(self, sql: str, params: tuple = ()):
+        self.calls.append(sql)
+        if "pg_advisory_xact_lock" in sql:
+            self.zablokowane = True
+        wiersze = [{"version": 1}] if self.zablokowane else []
+
+        class _Wynik:
+            def fetchall(self) -> list[dict]:
+                return wiersze
+
+            def fetchone(self) -> dict | None:
+                return wiersze[0] if wiersze else None
+
+        return _Wynik()
+
+    def commit(self) -> None: ...
+
+    def rollback(self) -> None: ...
+
+    def __enter__(self) -> "_PgZLockiem":
+        return self
+
+    def __exit__(self, *_) -> bool:
+        return False
+
+
+def test_pg_po_blokadzie_sprawdza_wersje_ponownie(monkeypatch: pytest.MonkeyPatch) -> None:
+    conn = _PgZLockiem()
+    monkeypatch.setattr(udb, "connect", lambda *a, **k: conn)
+    monkeypatch.setattr(mig, "_get_migrations_for_dialect", lambda d: [(1, "x", ["DDL RYWALA"])])
+    monkeypatch.setattr(mig, "seed_admin_user", lambda: None)
+
+    mig.run_migrations()
+
+    assert conn.zablokowane
+    assert "DDL RYWALA" not in conn.calls
+
+
+def test_wykrywanie_dialektu_nie_maskuje_bledu_postgresa() -> None:
+    errors = pytest.importorskip("psycopg2.errors")
+    conn = _FakeConn(fail_on="SELECT version()", exc=errors.InsufficientPrivilege)
+    with pytest.raises(errors.InsufficientPrivilege):
+        mig._detect_dialect(conn)
+
+
+@pytest.mark.parametrize("modul", ["daily_agent.py", "evening_agent.py"])
+def test_job_przezywa_blad_postgresa_w_migracjach(modul: str) -> None:
+    """Migracje rzucają teraz psycopg2.Error — job ma to zalogować, nie paść."""
+    zrodlo = (Path(mig.__file__).parents[1] / modul).read_text(encoding="utf-8")
+    po_migracjach = zrodlo.split("        run_migrations()\n", 1)[1]
+    assert "psycopg2.Error" in po_migracjach.splitlines()[0]

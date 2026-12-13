@@ -8,13 +8,28 @@ from typing import Literal
 
 _log = logging.getLogger(__name__)
 
-# Błędy DDL traktowane jako idempotentne (np. kolumna/tabela już istnieje przy
-# re-runie). psycopg2.Error KRYTYCZNY: bez niego PostgreSQL crashował startup.
+# Błędy bazy łapane w krokach best-effort (`_utwardz_supabase`).
 try:
     import psycopg2
+    from psycopg2 import errors as _pg
     _DB_ERRORS: tuple = (RuntimeError, ValueError, KeyError, sqlite3.Error, psycopg2.Error)
+    # Jedyne błędy Postgresa, które wolno zignorować: obiekt już istnieje
+    # (ponowne uruchomienie). DuplicateTable obejmuje też indeksy.
+    _PG_JUZ_ISTNIEJE: tuple = (_pg.DuplicateColumn, _pg.DuplicateTable, _pg.DuplicateObject)
 except ImportError:  # psycopg2 opcjonalny w dev-SQLite
     _DB_ERRORS = (RuntimeError, ValueError, KeyError, sqlite3.Error)
+    _PG_JUZ_ISTNIEJE = ()
+
+# Wspólny klucz blokady dla wszystkich procesów migrujących (API i joby).
+_KLUCZ_BLOKADY_MIGRACJI = 7_203_319
+
+
+def _juz_istnieje(blad: Exception) -> bool:
+    """Czy błąd oznacza wyłącznie „kolumna/tabela/indeks już istnieje”."""
+    if isinstance(blad, sqlite3.OperationalError):
+        tekst = str(blad).lower()
+        return "duplicate column name" in tekst or "already exists" in tekst
+    return isinstance(blad, _PG_JUZ_ISTNIEJE)
 
 
 def _exec_statements(conn, statements: list[str], dialect: str) -> None:
@@ -23,8 +38,11 @@ def _exec_statements(conn, statements: list[str], dialect: str) -> None:
     Na PostgreSQL błędny statement (idempotentny re-run: kolumna już istnieje)
     abortuje CAŁĄ transakcję → kolejny INSERT do schema_migrations by padł →
     crash startupu. SAVEPOINT izoluje błąd do jednego statementu; po błędzie
-    ROLLBACK TO przywraca transakcję i migracja kontynuuje. Błędy spoza
-    _DB_ERRORS propagują (nie połykamy nieoczekiwanych).
+    ROLLBACK TO przywraca transakcję i migracja kontynuuje.
+
+    Tolerowane jest TYLKO „już istnieje”. Każdy inny błąd propaguje: dawniej był
+    połykany, a wersja i tak trafiała do `schema_migrations`, więc nieudana
+    migracja nigdy się nie powtarzała.
     """
     for sql in statements:
         s = sql.strip()
@@ -34,18 +52,23 @@ def _exec_statements(conn, statements: list[str], dialect: str) -> None:
         try:
             conn.execute(sql)
             conn.execute("RELEASE SAVEPOINT mig_stmt")
-        except _DB_ERRORS as e:
+        except Exception as e:  # noqa: BLE001 — wszystko poza „już istnieje” leci dalej
+            if not _juz_istnieje(e):
+                raise
             conn.execute("ROLLBACK TO SAVEPOINT mig_stmt")
             conn.execute("RELEASE SAVEPOINT mig_stmt")
-            _log.warning("SQL ignored in %s (idempotent): %s", dialect, e)
+            _log.info("Pominięto w %s (już istnieje): %s", dialect, e)
 
 
 def _detect_dialect(conn) -> Literal["sqlite", "postgresql"]:
-    """Detect database type by attempting a PostgreSQL-specific query."""
+    """Detect database type by attempting a PostgreSQL-specific query.
+
+    Błąd Postgresa propaguje — to awaria połączenia, a nie dowód na SQLite.
+    """
     try:
         conn.execute("SELECT version()")
         return "postgresql"
-    except Exception:  # noqa: BLE001 — DB probe, driver-specific exceptions vary
+    except sqlite3.Error:
         return "sqlite"
 
 
@@ -74,16 +97,16 @@ def _get_migrations_for_dialect(dialect: Literal["sqlite", "postgresql"]) -> lis
                 "add_user_id_to_user_tables",
                 [
                     "INSERT OR IGNORE INTO users (id, username, password_hash) VALUES (1, 'admin', 'changeme')",
-                    "ALTER TABLE coupons ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id)",
+                    "ALTER TABLE coupons ADD COLUMN user_id INTEGER REFERENCES users(id)",
                     "UPDATE coupons SET user_id = 1 WHERE user_id IS NULL",
                     "CREATE INDEX IF NOT EXISTS idx_coupons_user ON coupons(user_id)",
-                    "ALTER TABLE bankroll_state ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id)",
+                    "ALTER TABLE bankroll_state ADD COLUMN user_id INTEGER REFERENCES users(id)",
                     "UPDATE bankroll_state SET user_id = 1 WHERE user_id IS NULL",
                     "CREATE UNIQUE INDEX IF NOT EXISTS idx_bankroll_state_user ON bankroll_state(user_id)",
-                    "ALTER TABLE bankroll_history ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id)",
+                    "ALTER TABLE bankroll_history ADD COLUMN user_id INTEGER REFERENCES users(id)",
                     "UPDATE bankroll_history SET user_id = 1 WHERE user_id IS NULL",
                     "CREATE INDEX IF NOT EXISTS idx_bankroll_history_user ON bankroll_history(user_id)",
-                    "ALTER TABLE bot_settings ADD COLUMN IF NOT EXISTS user_id INTEGER DEFAULT 1",
+                    "ALTER TABLE bot_settings ADD COLUMN user_id INTEGER DEFAULT 1",
                     "UPDATE bot_settings SET user_id = 1 WHERE user_id IS NULL",
                     "CREATE UNIQUE INDEX IF NOT EXISTS idx_bot_settings_user_key ON bot_settings(user_id, key)",
                 ],
@@ -139,7 +162,7 @@ def _get_migrations_for_dialect(dialect: Literal["sqlite", "postgresql"]) -> lis
                 9,
                 "add_bookmaker_to_coupons",
                 [
-                    "ALTER TABLE coupons ADD COLUMN IF NOT EXISTS bookmaker TEXT",
+                    "ALTER TABLE coupons ADD COLUMN bookmaker TEXT",
                 ],
             ),
             (
@@ -539,8 +562,26 @@ def _utwardz_supabase(conn) -> None:
         _log.error("Krok utwardz_supabase nieudany (start trwa dalej): %s", e)
 
 
+def _zajmij_migracje(conn, version: int) -> bool:
+    """Blokuje równoległe migracje na PostgreSQL. False = rywal już zrobił tę wersję.
+
+    Blokada transakcyjna (nie sesyjna): działa przez PgBouncer i zwalnia się sama
+    przy commit/rollback. Limit czekania chroni start przed zawieszonym procesem.
+    """
+    conn.execute("SET LOCAL lock_timeout = '30s'")
+    conn.execute("SELECT pg_advisory_xact_lock(?)", (_KLUCZ_BLOKADY_MIGRACJI,))
+    wiersz = conn.execute(
+        "SELECT version FROM schema_migrations WHERE version = ?", (version,)
+    ).fetchone()
+    return wiersz is None
+
+
 def run_migrations() -> None:
-    """Apply pending migrations for the detected DB dialect. Safe to call on every startup."""
+    """Apply pending migrations for the detected DB dialect. Safe to call on every startup.
+
+    Nieudana migracja rzuca wyjątek, nie zapisuje wersji i zostanie ponowiona
+    przy następnym starcie.
+    """
     from footstats.utils.db import connect
 
     with connect() as conn:
@@ -558,8 +599,11 @@ def run_migrations() -> None:
             continue
         _log.info("Migration %d (%s): %s", version, dialect, description)
         with connect() as conn:
+            if dialect == "postgresql" and not _zajmij_migracje(conn, version):
+                _log.info("Migration %d zrobiona przez inny proces.", version)
+                continue
             _exec_statements(conn, statements, dialect)
-            # Dwa procesy (API przy starcie, joby) mogą zastosować tę samą migrację równocześnie; `_exec_statements` ignoruje powtórne ALTER, a powtórny wpis wersji nie może wywrócić startu.
+            # Powtórny wpis wersji (np. starsza wersja aplikacji bez blokady) nie może wywrócić startu.
             conn.execute(
                 "INSERT INTO schema_migrations (version, description) VALUES (?, ?)"
                 " ON CONFLICT (version) DO NOTHING",
