@@ -28,6 +28,10 @@ from starlette.responses import JSONResponse
 _RESPONSE_CACHE: dict[str, dict[str, Any]] = {}
 _CACHE_LOCK_TIME = 0
 MAX_ENTRIES = 500
+# Cache trzyma WYŁĄCZNIE serwer. Przeglądarka rozróżnia odpowiedzi po adresie, nie po
+# koncie: z `max-age` drugi użytkownik na tym samym komputerze dostawał dane pierwszego,
+# a `clear_response_cache()` po zapisie niczego dla niej nie zmieniał.
+_NAGLOWEK_CACHE = "private, no-store"
 _PUT_COUNT = 0
 _CACHE_LOCK = threading.RLock()
 
@@ -122,7 +126,7 @@ def cached_response(ttl_seconds: int = 300, vary_by: Optional[list[str]] = None)
                                 content=entry["data"],
                                 status_code=entry["status"],
                             )
-                            response.headers["Cache-Control"] = f"private, max-age={int(ttl_seconds - age)}, must-revalidate"
+                            response.headers["Cache-Control"] = _NAGLOWEK_CACHE
                             response.headers["X-Cache"] = "HIT"
                             return response
 
@@ -154,7 +158,7 @@ def cached_response(ttl_seconds: int = 300, vary_by: Optional[list[str]] = None)
                         _evict_oldest()
 
                 response = JSONResponse(content=data, status_code=status)
-                response.headers["Cache-Control"] = f"private, max-age={ttl_seconds}, must-revalidate"
+                response.headers["Cache-Control"] = _NAGLOWEK_CACHE
                 response.headers["X-Cache"] = "MISS"
                 return response
 
@@ -184,7 +188,7 @@ def cached_response(ttl_seconds: int = 300, vary_by: Optional[list[str]] = None)
                                 content=entry["data"],
                                 status_code=entry["status"],
                             )
-                            response.headers["Cache-Control"] = f"private, max-age={int(ttl_seconds - age)}, must-revalidate"
+                            response.headers["Cache-Control"] = _NAGLOWEK_CACHE
                             response.headers["X-Cache"] = "HIT"
                             return response
 
@@ -216,7 +220,7 @@ def cached_response(ttl_seconds: int = 300, vary_by: Optional[list[str]] = None)
                         _evict_oldest()
 
                 response = JSONResponse(content=data, status_code=status)
-                response.headers["Cache-Control"] = f"private, max-age={ttl_seconds}, must-revalidate"
+                response.headers["Cache-Control"] = _NAGLOWEK_CACHE
                 response.headers["X-Cache"] = "MISS"
                 return response
 
