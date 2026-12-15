@@ -33,8 +33,18 @@ def test_brak_dopasowania_zwraca_pusty_dict():
     assert _dopasuj_mecz("Real vs Barca", WYNIKI) == {}
 
 
-def test_tylko_jedna_druzyna_nie_wystarcza():
-    assert _dopasuj_mecz("Inter vs Roma", WYNIKI) == {}
+def test_jedna_druzyna_niejednoznaczna_nie_wystarcza():
+    # "union" pasuje do dwoch meczow tego dnia → brak dopasowania zamiast zgadywania
+    assert _dopasuj_mecz("Union vs Roma", WYNIKI) == {}
+
+
+def test_jedna_druzyna_jednoznaczna_wystarcza_przy_skrocie_llm():
+    # LLM skrocil nazwe gosci ("Man Utd"), gospodarz pasuje tylko do jednego meczu
+    wyniki = [
+        {"gospodarz": "Liverpool", "goscie": "Manchester United", "id": 7},
+        {"gospodarz": "Arsenal", "goscie": "Chelsea", "id": 8},
+    ]
+    assert _dopasuj_mecz("Liverpool vs Man Utd", wyniki)["id"] == 7
 
 
 def test_pusty_napis():

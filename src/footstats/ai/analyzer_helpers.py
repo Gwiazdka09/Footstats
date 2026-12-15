@@ -343,7 +343,19 @@ def _dopasuj_mecz(mecz_str: str, wyniki: list) -> dict:
         a = (w.get("goscie") or "").strip().lower()
         if g and a and g in ms and a in ms and len(g) + len(a) > najdluzsza:
             najlepszy, najdluzsza = w, len(g) + len(a)
-    return najlepszy
+    if najlepszy:
+        return najlepszy
+
+    # (3) LLM bywa, ze skraca jedna nazwe ("Man Utd") — wtedy wystarczy jedna
+    # druzyna, ale TYLKO gdy pasuje do dokladnie jednego meczu (inaczej kolizja).
+    kandydaci = [
+        w for w in wyniki
+        if any(n and n in ms for n in (
+            (w.get("gospodarz") or "").strip().lower(),
+            (w.get("goscie") or "").strip().lower(),
+        ))
+    ]
+    return kandydaci[0] if len(kandydaci) == 1 else {}
 
 
 def _auto_zapisz_backtest(dane: dict, wyniki: list) -> None:
