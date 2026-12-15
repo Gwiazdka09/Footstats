@@ -93,7 +93,7 @@ Pliki nieprzeczytane: brak (`src/footstats/db/__init__.py` ma 0 B).
 - Pewność: wysoka
 
 ### P-db-1 · Transakcyjny advisory lock (`pg_advisory_xact_lock`) w `run_migrations()` zamiast wyścigów na `ALTER TABLE`
-- Status: PRZYJĘTY — PR #129. Po wzięciu locka wersję trzeba sprawdzić ponownie w tej samej transakcji
+- Status: PRZYJĘTY — PR #129. Po wzięciu locka wersję trzeba sprawdzić ponownie w tej samej transakcji. Postgres 16: wyszedł też wyścig przy zakładaniu `schema_migrations` na pustej bazie — naprawiony, 12/12 równoległych startów OK
 - Miejsce: src/footstats/db/migrations.py:542-578
 - Pomysł: Na początku wykonania pojedynczej migracji (albo całej pętli w jednej transakcji) na PostgreSQL wziąć `SELECT pg_advisory_xact_lock(<stały_klucz>)` i po uzyskaniu locka sprawdzić w `schema_migrations`, czy wersja nie została już zapisana przez równoległy kontener (API vs Cloud Run Job).
 - Zysk: Eliminuje równoczesne wyścigi na DDL/backfillach i pozwala bezpiecznie zawęzić `_exec_statements` wyłącznie do kodów „obiekt już istnieje” (`pgcode` `42701`/`42P07`/`42710`) bez ryzyka crashu przy równoległym starcie kontenerów. `pg_advisory_xact_lock` (zamiast sesyjnego) jest bezpieczny pod PgBouncer transaction-pooling.
@@ -139,7 +139,7 @@ Pliki nieprzeczytane: `src/footstats/api/walidacja_konta.py`, `src/footstats/api
 - Pewność: wysoka
 
 ### G-api-3 · `POST /api/coupon/place` pomija limity rozmiaru nóg/tekstów i ma wyścig TOCTOU na `bankroll_state`
-- Status: NAPRAWIONE — PR #130. Potwierdzone; blokada `FOR UPDATE` niesprawdzona na prawdziwym Postgresie
+- Status: NAPRAWIONE — PR #130. Postgres 16: stawka za saldo wydane w równoległej transakcji → main przyjmuje, #130 odmawia
 - Miejsce: coupons.py:528-583 (por. `:180-196`, `:240-273`)
 - Kod:
   ```python
@@ -202,3 +202,107 @@ Pliki nieprzeczytane: `src/footstats/api/walidacja_konta.py`, `src/footstats/api
 - Pomysł: (1) Zastąpić trzy osobne odczyty `os.environ.get("ENV", ...)` w `main.py` jedną funkcją `_czy_produkcja()` z bezpiecznym domyślnym `"production"` — dziś `_mcp_enabled()` (`:393`) ma domyślnie `"" != "production"` (`True`), więc brak `ENV` uruchamia `/mcp` mimo że `/docs` i `/metrics` domyślnie zakładają produkcję (na Cloud Run chroni przed tym wyłącznie `cd.yml:120`). (2) Dodać `Query(default=..., ge=1, le=...)` do parametrów `limit` i `days` w `coupons.py` i `bankroll.py`, bo ujemny `limit` daje dziś 500 z Postgresa (`InvalidRowCountInLimitClause`), a duże `days` w `get_coupon_summary` rzuca nieobsłużony `OverflowError` z `timedelta`.
 - Zysk: Eliminuje klasę błędów 500 ze zniekształconych query stringów (422 zamiast 500 w Sentry) oraz usuwa rozjazd fail-open/fail-closed dla zmiennej `ENV` przy starcie API poza `cd.yml`.
 - Koszt/ryzyko: mały — brak zmiany kontraktu dla poprawnych zapytań, kilka adnotacji `Query` i jeden helper w `main.py`.
+
+## core-2 (2026-12-13)
+
+Przejrzane pliki (8): `src/footstats/core/coupon_settlement.py`, `src/footstats/core/coupon_tracker.py`, `src/footstats/core/match_linker.py`, `src/footstats/core/bankroll.py`, `src/footstats/core/user_stats.py`, `src/footstats/core/clv_tracker.py`, `src/footstats/core/clv_zalegle.py`, `src/footstats/core/system_paper.py`.
+Pliki nieprzeczytane (17): `bet_builder.py`, `betbuilder_rules.py`, `markets.py`, `rynki.py`, `rynki_dziennika.py`, `ranking_rynkow.py`, `value_bet.py`, `kelly.py`, `quick_picks.py`, `weekly_picks.py`, `match_tips.py`, `system_coupons.py`, `risk_proposals.py`, `flip_advisor.py`, `decision_score.py`, `rozrzut_kursow.py`, `odds_store.py`.
+
+### G-core-2-1 · Anulowanie (`VOID`) kuponu `ACTIVE` w `settle_active_coupons` nie zwraca stawki na `bankroll_state`
+- Status: NAPRAWIONE — PR #131. Zwrot tylko dla kuponów zdejmujących stawkę (kreator `accumulator`, agent `A`); sprawdzone na Postgresie 16
+- Miejsce: `src/footstats/core/coupon_settlement.py:702-731`
+- Kod:
+  ```python
+  cur = conn.execute(
+      "UPDATE coupons SET status='VOID', settled_at=CURRENT_TIMESTAMP,"
+      " legs_json=? WHERE id=? AND status='ACTIVE'",
+      (json.dumps(updated_legs, ensure_ascii=False), coupon_id),
+  )
+  ```
+- Problem: Przy tworzeniu kuponu z kreatora (`POST /api/coupon/place`, `api/routes/coupons.py:573-583`) `stake_pln` jest od razu odejmowane od `bankroll_state` (z wpisem `BET` w `bankroll_history`). Gdy ten kupon trafi następnie na anulowanie w `settle_active_coupons` (wołanym przez `/api/cron/settle` w `api/routes/coupons.py:1023`, `daily_agent.py:1030` i `/api/coupons/settle`) — czy to po dogrywce/karnych (`:702-717`), czy po `VOID_AFTER_DAYS` bez wyniku (`:719-747`) — żadna ze ścieżek nie zwraca `stake_pln` na `bankroll_state` ani nie dopisuje `REFUND` do `bankroll_history` (mimo że `bankroll.py:44` definiuje `tx_type='REFUND'`). Również `evening_agent.py:606` kredytuje wyłącznie `WON`. Realny skutek dla użytkownika: przy anulowanym kuponie (np. mecz pucharowy z dogrywką/karnymi albo brak wyniku w źródłach) odjęta stawka znika na stałe z salda bankrollu, jakby kupon był przegrany.
+- Pewność: wysoka
+
+### G-core-2-2 · `init_coupon_tables()` i `_ensure_clv_column()` wykonują `ALTER TABLE predictions` przy każdym CRUD/CLV, biorąc `ACCESS EXCLUSIVE` lock na produkcji
+- Status: NAPRAWIONE — PR #131. DDL raz na proces (`functools.cache`); błąd nie jest zapamiętywany jako sukces (uwaga Gemini z re-review)
+- Miejsce: `src/footstats/core/coupon_tracker.py:67-69` (wołane przez `:87, :124, :170, :187, :217, :245`) oraz `src/footstats/core/clv_tracker.py:27-35` (wołane przez `:62, :103, :272`)
+- Kod:
+  ```python
+  conn.execute(
+      "ALTER TABLE predictions ADD COLUMN IF NOT EXISTS coupon_id INTEGER REFERENCES coupons(id)"
+  )
+  ```
+- Problem: `init_coupon_tables()` otwiera osobne połączenie z puli i wykonuje 5 instrukcji DDL — w tym `ALTER TABLE predictions ADD COLUMN IF NOT EXISTS ...` — przy każdym wywołaniu `save_coupon`, `update_coupon_status`, `get_active_coupons`, `get_draft_today`, `promote_to_active` i `get_coupon_legs`. Na produkcji wywołują to m.in. `POST /api/coupon/manual` (`api/routes/coupons.py:603,613` — dwukrotnie w jednym żądaniu HTTP), `PATCH /api/coupon/{id}/result` (`:744`), `settle_manual_coupons` (`coupon_settlement.py:1163`), `evening_agent.py:598` i `system_paper.py:142,180,186` (2N+1 razy na przebieg). W PostgreSQL `ALTER TABLE` zawsze pobiera blokadę `ACCESS EXCLUSIVE` na `predictions` zanim sprawdzi istnienie kolumny, blokując równoległe odczyty i zapisy na tej tabeli (`/api/coupon/preview-signal`, `/api/cron/pipeline-health`, `daily_agent`). Analogicznie `clv_tracker._ensure_clv_column()` (`:31-35`) wykonuje `ALTER TABLE predictions ADD COLUMN clv_closing_odds REAL` bez `IF NOT EXISTS`, prowokując błąd `DuplicateColumn` i lock przy każdym wywołaniu, mimo że kolumny tworzą już `schema.py`/`migrations.py` przy starcie. Realny skutek dla użytkownika: zbędne zużycie puli połączeń (`maxconn=10`) oraz ryzyko kolejek blokad i timeoutów na endpointach czytających `predictions` (np. podgląd sygnału w dzienniku).
+- Pewność: wysoka
+
+### G-core-2-3 · Częściowy zapis `legs_json` (`PARTIAL`) w `settle_active_coupons` nie ma warunku `AND status='ACTIVE'`
+- Status: NAPRAWIONE — PR #131
+- Miejsce: `src/footstats/core/coupon_settlement.py:759-762` (por. `:706, :726, :803`)
+- Kod:
+  ```python
+  with _connect() as conn:
+      conn.execute(
+          "UPDATE coupons SET legs_json=? WHERE id=?",
+          (json.dumps(updated_legs, ensure_ascii=False), coupon_id),
+      )
+  ```
+- Problem: Wszystkie trzy zapisy zmieniające status kuponu w `settle_active_coupons` (`:706`, `:726`, `:803`) pilnują współbieżności przez CAS-guard `AND status='ACTIVE'`, ale zapis częściowy (`PARTIAL`) w `:760` go nie ma. Na produkcji `settle_active_coupons` chodzi z `/api/cron/settle`, `daily_agent.py:1030` i `/api/coupons/settle`, a obok niego istnieje `evening_agent.py:598`. Jeśli wolniejszy przebieg `settle_active_coupons` (odpytujący zewnętrzne API) odczyta kupon jako `ACTIVE`, a inny przebieg w tym czasie rozliczy go do `WON`/`LOST`, gałąź `PARTIAL` nadpisze `legs_json` rozliczonego kuponu niepełnym stanem (`result: None, leg_won: None`, bez `clv_closing`). Realny skutek dla użytkownika: w Historii rozliczony kupon `WON`/`LOST` traci wyniki poszczególnych meczów i oznaczenia trafienia nóg, a telemetria CLV traci wpisane wcześniej `clv_closing`.
+- Pewność: wysoka
+
+### G-core-2-4 · `settle_manual_coupons` pobiera statystyki ESPN (rożne/GOL/SOT) po `mdate` kuponu zamiast po dacie dopasowanego meczu
+- Status: NAPRAWIONE — PR #131
+- Miejsce: `src/footstats/core/coupon_settlement.py:1106-1114` (por. `:208-241, :1065-1071` oraz `src/footstats/scrapers/sources/espn_stats.py:76-85`)
+- Kod:
+  ```python
+  if correct is None and wymaga_statystyk(leg.get("tip", "")):
+      correct = oblicz_tip_correct(
+          leg.get("tip", ""), wynik,
+          statystyki=_statystyki_nogi(
+              stat_cache, home, away,
+              str(_data_poprawna(leg.get("match_date")) or mdate)))
+  ```
+- Problem: Formularz dziennika pozwala podać jedną datę na cały kupon bez osobnej daty przy każdej nodze (przypadek kuponu Pn + Sob wprost obsłużony w `_okno_nogi` oknem `[mdate-1, mdate+7]`). `link_leg` dopasowuje późniejszą nogę (np. mecz sobotni przy `mdate` z poniedziałku) i zwraca faktyczną datę w `lr.prediction["match_date"]`. Linia `:1113` ignoruje jednak tę datę i przekazuje do `_statystyki_nogi` samo `mdate` (poniedziałek), a `espn_stats._znajdz_zdarzenie` (`espn_stats.py:84`) przeszukuje wyłącznie okno `d-1..d+1`. Realny skutek dla użytkownika: wielodniowy kupon dziennika z nogą statystyczną (`Corners`, `GOL:`, `SOT:` lub Bet Builder z takim członem) nigdy nie rozliczy się automatycznie przez `/api/cron/settle-manual` mimo obecności meczu w bazie i statystyk w ESPN — użytkownik musi go zamknąć ręcznie.
+- Pewność: wysoka
+
+### G-core-2-5 · `settle_active_coupons` ignoruje datę pojedynczej nogi i szuka wyników tylko w `[match_date_first, match_date_first+1]`
+- Status: NAPRAWIONE — PR #131. Kreator i agent zapisują dzień meczu przy nodze; data od dziś do +14 dni
+- Miejsce: `src/footstats/core/coupon_settlement.py:636-670` (oraz `:458-461`)
+- Kod:
+  ```python
+  match_date = row["match_date_first"]
+  mdate = match_date[:10]
+  ...
+  res = _find_leg_result(home, away, mdate, fixtures_cache, fdb_cache, api_key, fdb_key)
+  ```
+- Problem: Przy wyłączonej bramce API-Football (`evening_agent.py:433, 504-510`) jedynym działającym rozliczeniem kuponów nie-manualnych na produkcji jest `settle_active_coupons` (`/api/cron/settle`, `daily_agent.py:1030`). Tymczasem `/api/matches/today` (`api/routes/coupons.py:404`) zwraca mecze z okna 48h (dziś, jutro, pojutrze), `place_coupon` (`:570`) przy braku `req.match_date` wpisuje `match_date_first = dziś`, a `daily_agent` działa na domyślnym `--dni 3`. W pętli po nogach `:670` przekazuje do `_find_leg_result` wyłącznie `mdate = match_date_first[:10]` (nie sprawdza `leg.get("match_date")` ani `leg.get("data")`), a `_find_leg_result` (`:458-461`) pyta źródła tylko o `mdate` i `mdate+1`. Realny skutek dla użytkownika: akumulator z kreatora zawierający mecz rozgrywany 2+ dni po `match_date_first` nigdy nie dostaje wyniku tej nogi, wisi `ACTIVE` przez 10 dni i kończy jako `VOID` — bez wypłaty wygranej (i przez `G-core-2-1` również bez zwrotu stawki).
+- Pewność: wysoka
+
+### G-core-2-6 · Wyścig TOCTOU i zagnieżdżone połączenia z puli w `bankroll.update_bankroll` / `coupon_settlement`, plus fałszywy stop-loss przy saldzie `0.0`
+- Status: NAPRAWIONE — PR #131. Postgres 16: 40 równoległych wpłat → main 124 zł, po poprawce 140 zł
+- Miejsce: `src/footstats/core/bankroll.py:46-59` (oraz `:128-133`), `src/footstats/core/coupon_settlement.py:819-828`
+- Kod:
+  ```python
+  with _connect() as conn:
+      current = get_current_bankroll(user_id)
+      new_balance = current + change
+      ...
+      conn.execute(
+          "UPDATE bankroll_state SET balance = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
+          (new_balance, user_id),
+      )
+  ```
+- Problem: (1) `update_bankroll` (`bankroll.py:46-54`, wołane przez `credit_win` z `evening_agent.py:612`) trzyma otwarte połączenie z puli (`maxconn=10` w `utils/db.py:31`) i wewnątrz tego bloku wywołuje `get_current_bankroll` (kolejne połączenia z tej samej puli — ryzyko zakleszczenia puli przy współbieżności oraz odczyt salda poza transakcją zapisu). (2) Analogicznie `coupon_settlement.py:819-828` (wołane przez `/api/cron/settle` równolegle z ruchem API) wykonuje `SELECT balance` bez `FOR UPDATE` i nadpisuje `bankroll_state.balance` wartością absolutną zamiast atomowego `balance = balance + ?`. Jeśli w tym samym oknie użytkownik postawi kupon (`POST /api/coupon/place`) lub zmieni saldo (`POST /api/bankroll`), jedna operacja cicho nadpisuje drugą (rozjazd `bankroll_state` z `bankroll_history`). (3) W `check_daily_stop_loss` (`bankroll.py:130-133`, wołane przez `daily_agent.py:887,905`) warunek `daily_loss >= bankroll * DAILY_MAX_LOSS_PCT` dla `bankroll == 0.0` i `daily_loss == 0.0` daje `0.0 >= 0.0` → `True`, generując fałszywy alarm stop-loss (a przy `STOP_LOSS_ZATRZYMUJE=1` blokadę przebiegu) przy zerowej liczbie zakładów danego dnia. Realny skutek dla użytkownika: możliwość utraty wypłaty albo potrącenia stawki przy równoczesnym rozliczeniu i postawieniu kuponu w GUI oraz fałszywe alarmy/blokady stop-loss przy wyzerowanym saldzie.
+- Pewność: wysoka
+
+### P-core-2-1 · Jedna atomowa ścieżka mutacji `bankroll_state` (`balance = balance + ? RETURNING balance`) dla rozliczeń (`WIN` i `REFUND`)
+- Status: PRZYJĘTY — PR #131 (`bankroll.zmien_saldo`)
+- Miejsce: `src/footstats/core/bankroll.py:43-92` oraz `src/footstats/core/coupon_settlement.py:702-731, 816-847`
+- Pomysł: Zastąpić powielony SQL z `coupon_settlement.py:819-841` oraz nieatomowy zapis z zagnieżdżonym połączeniem w `bankroll.py:46-60` jedną funkcją wykonującą atomowe `UPDATE bankroll_state SET balance = balance + ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ? RETURNING balance` (na przekazanym `conn`, w tej samej transakcji co zmiana statusu kuponu i zapis `bankroll_history`). Użyć tej samej funkcji także do zwrotu stawki (`tx_type='REFUND'`) przy `VOID` kuponów, które pobrały stawkę z `bankroll_state` (nie-manualnych, z wyłączeniem paper-tradingu `System`, gdzie `system_paper.py` nie wywołuje `process_bet`).
+- Zysk: Usuwa duplikację logiki bankrollu między `coupon_settlement.py` a `bankroll.py`, zamyka wyścigi TOCTOU przy równoczesnym obstawianiu i rozliczaniu oraz eliminuje utratę stawki przy `VOID`. Mierzalne testem współbieżności oraz niezmiennikiem `bankroll_state.balance == start + SUM(bankroll_history.change_pln)`.
+- Koszt/ryzyko: mały — lokalna refaktoryzacja w dwóch plikach, bez migracji schematu i bez zmiany kontraktu API.
+
+### P-core-2-2 · Sortowanie `user_stats` po `COALESCE(settled_at, created_at)` i uzupełnianie `leg_won=True` przy ręcznym `WON`
+- Status: ODŁOŻONY — zmienia znaczenie statystyk użytkownika (seria, rynki z dziennika); osobna decyzja, nie poprawka błędu
+- Miejsce: `src/footstats/core/user_stats.py:139-203, 356-384` (oraz zapis w `src/footstats/api/routes/coupons.py:744`)
+- Pomysł: (1) Tabela `coupons` ma już kolumnę `settled_at` (`coupon_tracker.py:61,145`, `coupon_settlement.py:802`), więc `get_user_stats` (seria) i `get_progress_series` (krzywa postępu) mogą sortować po `COALESCE(settled_at, created_at)` zamiast wyłącznie po `created_at` (komentarz w `user_stats.py:183-185` jest już nieaktualny). (2) Przy ręcznym oznaczeniu kuponu dziennika jako `WON` (`set_coupon_result`) każda noga na kuponie z definicji weszła — dopisanie `leg_won=True` nogom bez wyniku włączy ręcznie rozliczone wygrane kupony do `get_market_stats` (`/api/stats/markets`), które dziś całkowicie je pomija.
+- Zysk: Krzywa postępu i seria odzwierciedlają realną kolejność rozstrzygnięć (kupon na weekend zapisany w poniedziałek nie przekłamuje serii z tygodnia), a statystyki skuteczności wg rodzaju typu przestają gubić próbę z lig rozliczanych ręcznie. Mierzalne wzrostem liczności prób `n` zwracanych przez `/api/stats/markets`.
+- Koszt/ryzyko: mały — zmiana `ORDER BY` w dwóch zapytaniach `SELECT` w `user_stats.py` i opcjonalny update `legs_json` przy ręcznym `WON`; pełna zgodność wsteczna dla starych wierszy z `settled_at IS NULL`.
