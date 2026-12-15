@@ -398,3 +398,73 @@ Przeczytane pliki (8/27): poisson.py, poisson_bayesian.py, form.py, h2h.py, ense
 
 ### Pliki nieprzeczytane (19/27)
 `fatigue.py`, `absencje.py`, `lineup_strength.py`, `importance.py`, `fortress.py`, `national_lambda.py`, `lambda_optimizer.py`, `ensemble_optimizer.py`, `classifier.py`, `calibration_metrics.py`, `confidence.py`, `availability_edge.py`, `goals_value.py`, `standings.py`, `match_analysis.py`, `opis_meczu.py`, `wzorce_historyczne.py`, `pattern_analyzer.py`, `player_db.py`.
+
+## core-3 (2026-12-15)
+
+## core-3 (2026-12-15)
+
+### G-core-3-1 · Połknięty wyjątek źródła czyni `raport["bledy"]` martwym kodem
+- Status: NAPRAWIONE — PR #133
+- Miejsce: kalibracja_rozlicz.py (`kalibracja_rozlicz.py:46-48`, `65-72`)
+- Kod: `except _AWARIE_WPISU as e: log.debug("kalibracja: FlashScore nie dal wyniku (%s vs %s): %s", home, away, e); return None`
+- Problem: `_znajdz_wynik_meczu` łapie dokładnie tę samą krotkę wyjątków `_AWARIE_WPISU`, na którą czeka blok `try/except` w `rozlicz_dziennik` (linie 65–72), i zamienia awarię na `None` z logiem na poziomie `DEBUG`. W efekcie `raport["bledy"] += 1` dla źródła nigdy się nie wykona — padnięty FlashScore (timeout, błąd sieci/parsowania) jest raportowany jako zwykłe `bez_wyniku`, wprost wbrew założeniu modułu.
+- Pewność: wysoka
+
+### G-core-3-2 · `_forma` w `walkforward.py` bierze ostatnie mecze wyjazdowe zamiast ostatnich chronologicznie
+- Status: POTWIERDZONE → ODŁOŻONY: `walkforward.py` to legacy, używany tylko przez dashboard i testy; pipeline produkcyjny korzysta z `wf_harness.py`
+- Miejsce: walkforward.py (`walkforward.py:85-92`, `201`)
+- Kod: `all_pts = pd.concat([h_games["pts"], a_games["pts"]]).dropna().tail(n)`
+- Problem: `pd.concat` dokleja wszystkie mecze wyjazdowe za wszystkimi domowymi bez sortowania po dacie lub indeksie. Wywołanie `.tail(n)` (`n=5`) wybiera więc wyłącznie ostatnie 5 meczów wyjazdowych (jeśli drużyna zagrała ≥5 wyjazdów), ignorując niedawne mecze u siebie. Dodatkowo w linii 201 `hist = df[df["date"] < row["date"]]` tnie nieposortowany wejściowy `df` (sortowane jest tylko `df_wf` w linii 181), więc `.tail(n)` w `_lambda` i `_forma` zależy od kolejności wierszy wejścia.
+- Pewność: wysoka
+
+### G-core-3-3 · `_zapisz_next_final_txt` miesza rok `1900` z bieżącym w `min(czasy)`
+- Status: NAPRAWIONE — PR #133
+- Miejsce: daily_phases.py (`daily_phases.py:1182-1200`)
+- Kod: `t = _dt.strptime(val[:n], fmt) ... if czasy: pierwszy = min(czasy)`
+- Problem: Pętla po polach `("kickoff", "godzina", "datetime", "data", "time", "date")` nie przerywa po pierwszym trafieniu dla danego meczu i parsuje zarówno pełne daty (`%Y-%m-%dT%H:%M:%S` → rok bieżący), jak i gołe godziny (`%H:%M` → `datetime(1900, 1, 1, H, M)`). Ponieważ `1900 < 2026`, `min(czasy)` zawsze wybierze wpis bez daty (nawet jeśli to późniejszy mecz o 20:45), zaniżając lub opóźniając start fazy `final` w `next_final.txt` względem najwcześniejszego meczu z pełną datą ISO.
+- Pewność: wysoka
+
+### G-core-3-4 · Tor API-Football kasuje `lineup_ok` wypełnione wcześniej przez FotMoba
+- Status: NAPRAWIONE — PR #133
+- Miejsce: daily_phases.py (`daily_phases.py:1083-1100`)
+- Kod: `if fixture_id: ... k["lineup_ok"] = (...) else: k["lineup_ok"] = None`
+- Problem: Wbrew deklarowanemu pierwszeństwu FotMoba (linie 999–1001), przy aktywnym kluczu i bramce API-Football gałąź `else: k["lineup_ok"] = None` bezwarunkowo nadpisuje `k["lineup_ok"] = True` ustawione wcześniej w `_wzbogac_team_news` (linia 947). Dotyczy to każdego kandydata spoza dzisiejszej listy AF (w tym wszystkich meczów jutrzejszych z okna 72h, bo AF pyta wyłącznie o `date=dzis` w linii 1042). Analogicznie linia 1110 bezwarunkowo nadpisuje `k["referee_name"]`.
+- Pewność: wysoka
+
+### G-core-3-5 · `policz_przewage` liczy kupony `DRAFT`/`ACTIVE`/`VOID` jako przegrane i miesza rynki w AKO
+- Status: ODRZUCONE — zapytanie zasilające filtruje tylko rozliczone WON/LOST SINGLE, więc DRAFT/ACTIVE/VOID ani AKO tam nie trafiają
+- Miejsce: testy_przewagi.py (`testy_przewagi.py:111-136`, `78-88`)
+- Kod: `n = len(grupa); trafienia = sum(1 for k in grupa if k.get("status") == "WON"); prawdopodobienstwa = [1.0 / float(k["total_odds"]) for k in grupa]`
+- Problem: Funkcja przyjmuje surowe wiersze `coupons` i sama filtruje błędne rekordy, ale nie sprawdza `status in ("WON", "LOST")`. Każdy nierozliczony (`DRAFT`/`ACTIVE`) lub anulowany (`VOID`) kupon trafia do mianownika `n`, sumy `oczekiwane` i `suma_stawek`, a nie trafia do `trafienia`, zaniżając zarówno ROI, jak i `p_surowe`. Ponadto `kupon_z_legs` pobiera wyłącznie pierwszą nogę (`legs[0]["tip"]`), przypisując `total_odds` całego kuponu AKO rynkowi z pierwszej nogi.
+- Pewność: wysoka
+
+### G-core-3-6 · Wyścig TOCTOU przy deduplikacji w `save_prediction`
+- Status: POTWIERDZONE → ODŁOŻONY: na produkcji zapis predykcji robi jeden job naraz (brak współbieżności); `get_stats` ignoruje `odds_verified`, dotyczy tylko raportów backtestu
+- Miejsce: backtest.py (`backtest.py:106-131`)
+- Kod: `istnieje = conn.execute("SELECT id FROM predictions WHERE team_home = ? AND team_away = ? AND match_date = ? AND ai_tip = ? LIMIT 1", ...).fetchone(); if istnieje: return istnieje["id"], False; row = conn.execute("INSERT INTO predictions ... RETURNING id", ...)`
+- Problem: Deduplikacja jest zrealizowana jako osobny `SELECT` i `INSERT` bez atomowego `UNIQUE` / `ON CONFLICT DO NOTHING`. Przy równoległym uruchomieniu (np. retry Cloud Run Job lub współbieżnym wywołaniu API/joba) oba procesy przejdą sprawdzenie i wstawią duplikat, zawyżając liczebności i psując `get_stats`. Dodatkowo `get_stats` (linie 257–265) nie filtruje po `odds_verified = 1`, przez co odrzucone nogi (które wg `oznacz_zweryfikowane` w linii 454 mają wypadać z raportów ROI) nadal wchodzą do `roi_pct`.
+- Pewność: wysoka
+
+---
+
+### P-core-3-1 · Atomowa promocja kuponu i idempotentne obciążanie bankrolla w `daily_io.py`
+- Status: ODRZUCONY — błędna przesłanka: faza draft już woła `process_bet`, promocja DRAFT→ACTIVE tylko zmienia status (obciążenie jest raz)
+- Miejsce: daily_io.py (`daily_io.py:75-116`)
+- Pomysł: Przenieść wywołanie `process_bet` poza fazę `DRAFT` (obciążać bankroll dopiero przy przejściu w `ACTIVE`) albo nadać `process_bet` klucz idempotencji po `coupon_id` i wykonywać `save_coupon` + `update_coupon_status` + `process_bet` w jednej transakcji. Obecnie wyjątek w `promote_to_active` (linia 88) wpada w fallback tworzący nowy kupon i wołający `process_bet` po raz drugi, podczas gdy stary `DRAFT` już wcześniej obciążył bankroll.
+- Zysk: Eliminacja podwójnego obciążania bankrolla i osieroconych kuponów w stanie pośrednim; łatwe do zmierzenia testem z wstrzykniętym wyjątkiem w `promote_to_active` / `process_bet`.
+- Koszt/ryzyko: Mały — wymaga przekazania wspólnego połączenia DB lub unikalnego `coupon_id` w tabeli bankrolla.
+
+### P-core-3-2 · Wygaszenie dublującego się `walkforward.py` na rzecz `wf_harness.py`
+- Status: ODŁOŻONY — sensowne, ale wymaga przepięcia dashboardu i testów; osobne zadanie
+- Miejsce: walkforward.py (`walkforward.py:1-324`)
+- Pomysł: Usunąć (lub oznaczyć jako przestarzały wrapper) stary moduł `walkforward.py`, zostawiając `wf_harness.py` jako jedyny silnik walk-forward. Oba eksportują `run_walkforward`, ale `walkforward.py` ma własny, rozjechany z produkcją model Poissona (ogon >6 goli wrzucony w `pp` w linii 104) oraz zepsutą `_forma` (G-core-3-2).
+- Zysk: Jedno źródło prawdy dla pomiarów historycznych i zero ryzyka, że skrypt lub operator uruchomi błędny backtester; mierzalne brakiem importów `footstats.core.walkforward` w kodzie.
+- Koszt/ryzyko: Mały — wymaga jedynie sprawdzenia i przepięcia ewentualnych wywołań CLI w `scripts/`.
+
+---
+
+**Pliki przeczytane (8):** `backtest.py`, `walkforward.py`, `wf_harness.py`, `bledy_pomiaru.py`, `testy_przewagi.py`, `kalibracja_rozlicz.py`, `daily_phases.py`, `daily_io.py`.
+
+**Pominięty na prośbę:** `response_cache.py` (przejrzany w module `api`).
+
+**Pliki nieprzeczytane (16):** `daily_filters.py`, `cloud_draft.py`, `draft_health.py`, `wf_db.py`, `kalibracja_log.py`, `alarmy_jakosci.py`, `apisports_gate.py`, `circuit_breaker.py`, `checkpoint.py`, `async_utils.py`, `czas_meczu.py`, `data.py`, `processing.py`, `queue_analysis.py`, `exceptions.py`, `logging_config.py`.
