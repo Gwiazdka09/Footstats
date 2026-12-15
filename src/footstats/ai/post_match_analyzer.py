@@ -217,7 +217,7 @@ def analizuj_porazki(
             _zapisz_feedback(p["id"], prediction_details, reason)
             print(f"  [OK] {label} → {reason[:80]}…")
             stats["analyzed"] += 1
-        except (ValueError, KeyError, TypeError, OSError) as e:
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError) as e:
             log.error("Błąd analizy ID=%s: %s", p["id"], e)
             print(f"  [ERR] {label} → {e}")
             stats["errors"] += 1
