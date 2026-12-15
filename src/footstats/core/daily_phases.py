@@ -1163,7 +1163,7 @@ def _zapisz_next_final_txt(wyniki: list, katalog: Path | None = None) -> None:
     błędu w logice. Zmierzone 28.08: dwa przebiegi naraz, 2 z 3 testów tego pliku
     na czerwono; te same testy w izolacji przechodzą zawsze.
     """
-    from datetime import datetime as _dt, timedelta
+    from datetime import date, datetime as _dt, timedelta
 
     DATA_DIR = Path(katalog) if katalog is not None else Path(__file__).parents[3] / "data"
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -1179,14 +1179,22 @@ def _zapisz_next_final_txt(wyniki: list, katalog: Path | None = None) -> None:
         ("%H:%M", 5),
     )
     for k in wyniki:
+        znaleziono = False
         for pole in ("kickoff", "godzina", "datetime", "data", "time", "date"):
+            if znaleziono:
+                break  # jeden mecz = jeden czas (pierwsze poprawne pole)
             val = k.get(pole)
             if val and isinstance(val, str):
                 for fmt, n in _FORMATY:
                     try:
                         t = _dt.strptime(val[:n], fmt)
+                        if fmt == "%H:%M":
+                            # Goła godzina parsuje się do roku 1900 — bez daty
+                            # zawsze wygrywałaby w min() z pełnymi datami.
+                            t = _dt.combine(date.today(), t.time())
                         if t.hour > 0:  # ignoruj daty bez godziny
                             czasy.append(t)
+                            znaleziono = True
                         break
                     except ValueError:
                         # CISZA CELOWA: to petla PROBUJACA formaty po kolei.
