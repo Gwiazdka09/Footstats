@@ -1097,7 +1097,9 @@ def _enrichuj_finalna_faza(wyniki: list, api_key: str) -> None:
                 k["lineup_strength_away"] = round(
                     lineup_offensive_strength((lineup.get("away", {}) or {}).get("startXI", []), gs_a), 3)
         else:
-            k["lineup_ok"] = None
+            # Brak meczu w AF to brak informacji, nie dowód braku składu — nie
+            # nadpisujemy wartości z FotMoba (`_wzbogac_team_news`).
+            k.setdefault("lineup_ok", None)
 
         # Sędzia. `fixture` bywa None (kandydat spoza pokrycia API-Football) —
         # wtedy nazwisko przyjdzie niżej z FlashScore albo zostało już wpisane
