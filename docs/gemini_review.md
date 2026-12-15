@@ -306,3 +306,95 @@ Pliki nieprzeczytane (17): `bet_builder.py`, `betbuilder_rules.py`, `markets.py`
 - Pomysł: (1) Tabela `coupons` ma już kolumnę `settled_at` (`coupon_tracker.py:61,145`, `coupon_settlement.py:802`), więc `get_user_stats` (seria) i `get_progress_series` (krzywa postępu) mogą sortować po `COALESCE(settled_at, created_at)` zamiast wyłącznie po `created_at` (komentarz w `user_stats.py:183-185` jest już nieaktualny). (2) Przy ręcznym oznaczeniu kuponu dziennika jako `WON` (`set_coupon_result`) każda noga na kuponie z definicji weszła — dopisanie `leg_won=True` nogom bez wyniku włączy ręcznie rozliczone wygrane kupony do `get_market_stats` (`/api/stats/markets`), które dziś całkowicie je pomija.
 - Zysk: Krzywa postępu i seria odzwierciedlają realną kolejność rozstrzygnięć (kupon na weekend zapisany w poniedziałek nie przekłamuje serii z tygodnia), a statystyki skuteczności wg rodzaju typu przestają gubić próbę z lig rozliczanych ręcznie. Mierzalne wzrostem liczności prób `n` zwracanych przez `/api/stats/markets`.
 - Koszt/ryzyko: mały — zmiana `ORDER BY` w dwóch zapytaniach `SELECT` w `user_stats.py` i opcjonalny update `legs_json` przy ręcznym `WON`; pełna zgodność wsteczna dla starych wierszy z `settled_at IS NULL`.
+
+## core-1 (2026-12-15)
+
+Przeczytane pliki (8/27): poisson.py, poisson_bayesian.py, form.py, h2h.py, ensemble.py, ml_features.py, calibration.py, probability_calibrator.py.
+
+### G-core-1-1 · Błędna matematyka BTTS przy korekcie Dixona-Colesa
+- Status: POTWIERDZONE — BTTS liczony z rozkładów brzegowych, pomija korektę DC; przy rho=−0,04 zaniżony o 0,3–0,5 pp (Sonnet przeliczył funkcjami modułu). Zmienia prognozy BTTS → do kolejki odmrożenia (reguła akceptacji przed pomiarem), nie poprawka w ciemno; test `test_tau_nie_rusza_over25_ani_btts` utrwala obecne zachowanie
+- Miejsce: poisson.py:80
+- Kod: `btts = float((1 - pmf_g[0]) * (1 - pmf_a[0]))`
+- Problem: Docstring (l. 68–70) błędnie twierdzi, że `btts` jest niezależne od `rho`. W rzeczywistości korekta $\tau$ modyfikuje komórkę `(1, 1)` (mnoży ją przez `1 - rho`), która **należy** do zdarzenia BTTS (`i >= 1, j >= 1`), natomiast pozostałe trzy korygowane komórki `(0,0), (0,1), (1,0)` leżą poza BTTS. Liczenie `btts` z nieskorygowanych (i nienormalizowanych za obcięcie na `N`) rozkładów brzegowych `pmf_g`/`pmf_a` zamiast `float(M[1:, 1:].sum())` daje wynik niespójny z macierzą `M` (przy `rho < 0` systematycznie zaniżony o $|\rho| \cdot P(1,1)$).
+- Pewność: wysoka
+
+### G-core-1-2 · Lookahead i wyciek sezonu w domyślnym `use_xg=True` + ciche połykanie błędów
+- Status: ODRZUCONE — na produkcji brak lookahead: odtwarzanie historii podaje `use_xg=False` (wf_harness.py:101, lambda_optimizer.py:184), cache xG to bieżący zrzut z TTL. Ryzyko tylko w doraźnych skryptach
+- Miejsce: poisson.py:544-546
+- Kod:
+  ```python
+  _season = _dt.now().year if _dt.now().month >= 7 else _dt.now().year - 1
+  xg_h = _cache_get(_to_slug(g), _season) or {}
+  xg_a = _cache_get(_to_slug(a), _season) or {}
+  ```
+- Problem: `predict_match` ma domyślnie `use_xg=True` i wyznacza sezon Understat z `datetime.now()` zamiast z daty meczu. Każde wywołanie na danych historycznych bez jawnego `use_xg=False` domiesza z wagą 20% średnie xG z bieżącego sezonu (przyszłość + obcy sezon). Dodatkowo zarówno tutaj (l. 560–561), jak i w bloku `use_calibration` (l. 531–532), wyjątki są połykane przez `pass` bez żadnego logu.
+- Pewność: wysoka
+
+### G-core-1-3 · Zerowanie `forma_g`/`forma_a` i odwrócone średnie ligowe gościa w `_baza_ligowa`
+- Status: POTWIERDZONE częściowo — λ, 1X2, O/U i BTTS bez zmian (poisson.py:190-191 poprawne). Błędne tylko pola gościa do wyświetlania i `forma_g/forma_a`=0 w lidze, przez co LLM nie dostaje linii z formą. To zmienia wejście modelu → kolejka odmrożenia
+- Miejsce: poisson.py:195-199
+- Kod:
+  ```python
+  def _zgodny(s: dict, atak: str, obrona: str) -> dict:
+      return {"atak": s[atak], "obrona": s[obrona], "mecze": s["mecze"],
+              "gole_sr": round(s[atak] * sr_dom, 2),
+              "strac_sr": round(s[obrona] * sr_wyj, 2),
+              "forma_pkt": 0.0}
+  ```
+- Problem: Przy domyślnym `SILA_LIGOWA=1` linia 477 nadpisuje `sg, sa` wynikiem `_baza_ligowa`, przez co `predict_match` zwraca `"forma_g": 0.0, "forma_a": 0.0` (l. 617–618) dla każdego meczu ligowego, gubiąc policzoną wcześniej `forma_pkt`. Ponadto dla gościa (`_zgodny(sa_l, "atak_wyj", "obrona_wyj")`, l. 203) `atak_wyj` jest mnożony przez `sr_dom` zamiast `sr_wyj`, a `obrona_wyj` przez `sr_wyj` zamiast `sr_dom`.
+- Pewność: wysoka
+
+### G-core-1-4 · Wyciek między ligami w `ml_features.py` przez kluczowanie po samej nazwie drużyny i zatruwanie `NaN`
+- Status: ODŁOŻONY — kod potwierdzony, ale `build_features` nie ma wywołań na produkcji (tylko testy); dotyczy eksperymentów ML offline
+- Miejsce: ml_features.py:82-84
+- Kod:
+  ```python
+  pi_home: dict[str, float] = defaultdict(float)
+  pi_away: dict[str, float] = defaultdict(float)
+  elo: dict[str, float] = defaultdict(lambda: _ELO_START)
+  ```
+- Problem: Tabela sezonu `tab` (l. 92) izoluje ligi kluczem `(lg, syr, team)`, ale `pi_home`, `pi_away`, `elo`, `gf`/`ga`/`pts`/`shots`/`sot` i `last_date` są kluczowane wyłącznie nazwą drużyny. Kluby z różnych krajów o tej samej nazwie (np. `Arsenal`, `Liverpool`, `Everton`, `Nacional`, `Rangers`, `Racing`) nadpisują sobie nawzajem ratingi, formę i `rest_days`. Dodatkowo w l. 158–161 pojedynczy brak `hs`/`hst` wrzuca `math.nan` do `deque`, przez co `_mean` (`sum(dq)/len(dq)`) zwraca `NaN` przez kolejnych 5 meczów zamiast uśrednić dostępne wartości.
+- Pewność: wysoka
+
+### G-core-1-5 · Brak sortowania chronologicznego przed `.tail()` i wagami recency
+- Status: ODRZUCONE — dane na produkcji są posortowane: parquet zapisywany po `sort_values("date")` (historical_loader.py:994→1045). Nie sprawdzono kolejności po scaleniu z API-Football; kandydat na alarm w `alarmy_jakosci`
+- Miejsce: form.py:60-61
+- Kod:
+  ```python
+  dom = dane[dane["gospodarz"] == druzyna].tail(okno)
+  wyj = dane[dane["goscie"] == druzyna].tail(okno)
+  ```
+- Problem: `_tabela_ratingow` (l. 60–61), `_oblicz_sile_wazona` (l. 166–179, wagi `_wagi_mecze` 1.5x dla ostatnich 3 wierszy), `poisson.py:434` (`df_mecze[maska].tail(OSTATNIE_N)`) oraz `poisson_bayesian.py:87-94` (`_W_RECENT=3.0` na ostatnich 5 wierszach) nie sortują danych po dacie, mimo że inne funkcje w samym `form.py` (l. 193, 288, 396) jawnie wołają `.sort_values("data")`. Przy nieposortowanej ramce (np. po złączeniu lig/sezonów lub zapytaniu DB bez `ORDER BY`) okna i wagi czasowe cicho biorą losowe/stare mecze jako najnowsze.
+- Pewność: średnia
+
+### G-core-1-6 · Ciche połykanie błędów DB i nietrafiona lista wyjątków w `calibration.py`
+- Status: NAPRAWIONE — PR #132. Skutek odwrotny niż opis: na Postgresie błąd nie dawał cichego 1.0, tylko przerywał krok Kelly'ego (`daily_phases._dodaj_kelly`). Teraz neutralny mnożnik z ostrzeżeniem w logu
+- Miejsce: calibration.py:47-48
+- Kod:
+  ```python
+  except (OSError, ValueError, RuntimeError):  # noqa: BLE001 — DB conn varies (SQLite/PG)
+      return []
+  ```
+- Problem: Ten sam wzorzec powtarza się w `get_stake_multiplier` (l. 92–93) i `calibration_summary` (l. 117–118). Po pierwsze: brak jakiegokolwiek logowania — awaria połączenia cicho degraduje mnożnik stawki do `1.0`. Po drugie: `sqlite3.Error` oraz `psycopg2.Error`/`psycopg.Error` dziedziczą po `Exception`, nie po `(OSError, ValueError, RuntimeError)`, więc realne błędy zapytań/sterownika DB nie zostaną tu przechwycone mimo komentarza.
+- Pewność: wysoka
+
+---
+
+### P-core-1-1 · Jawny parametr `as_of` jako kontrakt anty-lookahead w `predict_match` i `fit_calibrator`
+- Status: ODŁOŻONY — czystsze niż `use_xg=False`, ale produkcja jest dziś poprawna; zmiana kontraktu modelu → po pomiarze
+- Miejsce: poisson.py:382 (oraz probability_calibrator.py:77)
+- Pomysł: Dodać opcjonalny parametr `as_of: date | datetime | None = None` do `predict_match` (wykorzystywany do wyznaczania sezonu Understat i opcjonalnego odcięcia `df_mecze[data < as_of]`) oraz do `fit_calibrator` (górna granica `match_date < as_of` obok `_POCZATEK_CZYSTYCH_DANYCH`). W trybie `as_of is not None` wyłączać lub odcinać globalny cache zależny od `datetime.now()`.
+- Zysk: Usuwa całą klasę cichych przecieków przyszłości w backtestach i walk-forward bez konieczności pamiętania o ręcznym wyłączaniu flag przez każdego callera; łatwe do zmierzenia testem niezmiennika (`predict_match(..., as_of=t)` na pełnej ramce == na ramce przyciętej do `< t`).
+- Koszt/ryzyko: Mały — parametr domyślnie `None` zachowuje 100% kompatybilności wstecznej w produkcji i nie dotyka parametrów zamrożonego modelu.
+
+### P-core-1-2 · Jedna wspólna funkcja macierzy Dixona-Colesa i metryk dla `poisson.py` i `poisson_bayesian.py`
+- Status: ODŁOŻONY — w poisson.py macierz jest już wspólna (`_macierz_wynikow`); duplikacji z poisson_bayesian.py nie zweryfikowano
+- Miejsce: poisson.py:20 (oraz poisson_bayesian.py:54)
+- Pomysł: Wydzielić jedną czystą funkcję budującą macierz Dixona-Colesa (`macierz_dc(lam_h, lam_a, n_goals, rho, smoothing_eps)`) i liczącą wszystkie rynki (`pw, pr, pp, btts, over25`) bezpośrednio z macierzy `M`, używaną zarówno przez `poisson.py`, jak i `poisson_bayesian.py`.
+- Zysk: Eliminuje rozjazd dwóch kopii tej samej matematyki (`btts` z `pmf` zamiast `M`, `MAX_GOLE` vs `MAX_GOLE + 1`, wygładzanie Laplace'a tylko w jednej kopii) i gwarantuje spójność rynków z jedną macierzą. Weryfikowalne testem niezmienników rozkładu.
+- Koszt/ryzyko: Mały — czysty refaktor bez zmiany wag ani hiperparametrów modelu (callerzy mogą zachować dotychczasowe argumenty `n_goals` i `rho`).
+
+---
+
+### Pliki nieprzeczytane (19/27)
+`fatigue.py`, `absencje.py`, `lineup_strength.py`, `importance.py`, `fortress.py`, `national_lambda.py`, `lambda_optimizer.py`, `ensemble_optimizer.py`, `classifier.py`, `calibration_metrics.py`, `confidence.py`, `availability_edge.py`, `goals_value.py`, `standings.py`, `match_analysis.py`, `opis_meczu.py`, `wzorce_historyczne.py`, `pattern_analyzer.py`, `player_db.py`.
