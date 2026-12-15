@@ -506,6 +506,14 @@ def _ensure_migrations_table(conn, dialect: Literal["sqlite", "postgresql"]) -> 
             description TEXT,
             applied_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
         )"""
+        # `IF NOT EXISTS` nie chroni przed równoległym CREATE: na pustej bazie
+        # drugi proces dostawał UniqueViolation z katalogu systemowego.
+        brak_tabeli = conn.execute(
+            "SELECT 1 AS brak WHERE to_regclass('schema_migrations') IS NULL"
+        ).fetchall()
+        if brak_tabeli:
+            conn.execute("SET LOCAL lock_timeout = '30s'")
+            conn.execute("SELECT pg_advisory_xact_lock(?)", (_KLUCZ_BLOKADY_MIGRACJI,))
     conn.execute(sql)
     conn.commit()
 

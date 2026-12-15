@@ -36,7 +36,7 @@ class _PgConn:
             if self._exc is not None:
                 raise self._exc
             return None
-        if s.startswith("SELECT version FROM"):
+        if s.startswith("SELECT version FROM") or "to_regclass" in s:
             return _Wynik()
         return None
 

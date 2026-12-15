@@ -266,3 +266,21 @@ def test_pg_po_blokadzie_wykonuje_migracje_gdy_rywala_nie_bylo(
     blokada = next(i for i, sql in enumerate(conn.calls) if "pg_advisory_xact_lock" in sql)
     assert blokada < conn.calls.index("MOJE DDL")
     assert any("INSERT INTO schema_migrations" in sql for sql in conn.calls)
+
+
+@pytest.mark.parametrize("brak_tabeli", [True, False])
+def test_pg_zakladanie_tabeli_wersji_pod_blokada_tylko_na_pustej_bazie(brak_tabeli: bool) -> None:
+    """Dwa starty na pustej bazie: bez blokady drugi pada na CREATE TABLE IF NOT EXISTS."""
+    class _Conn(_PgZLockiem):
+        def execute(self, sql: str, params: tuple = ()):
+            self.rywal_skonczyl = False
+            wynik = super().execute(sql, params)
+            if "to_regclass" in sql and brak_tabeli:
+                wynik.fetchall = lambda: [{"brak": 1}]
+            return wynik
+
+    conn = _Conn()
+    mig._ensure_migrations_table(conn, "postgresql")
+
+    assert conn.zablokowane is brak_tabeli
+    assert "CREATE TABLE" in conn.calls[-1]
