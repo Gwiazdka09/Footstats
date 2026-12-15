@@ -468,3 +468,112 @@ Przeczytane pliki (8/27): poisson.py, poisson_bayesian.py, form.py, h2h.py, ense
 **Pominięty na prośbę:** `response_cache.py` (przejrzany w module `api`).
 
 **Pliki nieprzeczytane (16):** `daily_filters.py`, `cloud_draft.py`, `draft_health.py`, `wf_db.py`, `kalibracja_log.py`, `alarmy_jakosci.py`, `apisports_gate.py`, `circuit_breaker.py`, `checkpoint.py`, `async_utils.py`, `czas_meczu.py`, `data.py`, `processing.py`, `queue_analysis.py`, `exceptions.py`, `logging_config.py`.
+
+## ai (2026-12-15)
+
+Przeczytane pliki (8/11): `analyzer.py`, `analyzer_helpers.py`, `client.py`, `prompts.py`, `rag.py`, `rag_embeddings.py`, `post_match_analyzer.py`, `trainer.py`.
+Pliki nieprzeczytane (3/11): `__init__.py` (pusty), `scoring.py`, `output.py`.
+
+### G-ai-1 · Dekorator `@retry` wisi na `parametry_modelu()` zamiast na `_groq_call_impl()`
+- Status: NAPRAWIONE — PR #135 (wpływ łagodniejszy: SDK Groqa sam robi 2 retry)
+- Miejsce: `src/footstats/ai/client.py:126-154`
+- Kod:
+  ```python
+  @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=8))
+  def parametry_modelu() -> dict:
+  ...
+  def _groq_call_impl(klucz: str, prompt: str, max_tokens: int) -> str:
+  ```
+- Problem: `@retry` udekorował czystą funkcję słownikową `parametry_modelu()`, która nie wykonuje żadnego I/O i nigdy nie rzuca wyjątków, natomiast właściwe wywołanie sieciowe `_groq_call_impl()` nie ma retry (wbrew własnemu docstringowi w `:154` i logowi `"Groq błąd po 3 retry"` w `:379`). W efekcie każde chwilowe 429/5xx/timeout w `_groq()` odpada w pierwszej próbie, otwiera `groq_circuit` i spada na Ollamę (niedostępną w Cloud Run).
+- Pewność: wysoka
+
+### G-ai-2 · `oceń_kupon()` i `ai_sprawdz_kupon()` nie przekazują `schemat=None` do `_zapytaj_typera`, łamiąc parsowanie `SCORE:`
+- Status: POTWIERDZONE → DECYZJA WŁAŚCICIELA: naprawa (`schemat=None`) włączy realne weta kuponów w fazie final (`daily_agent.py:1309-1321`) — zmiana zachowania; najpierw sprawdzić w logach, czy scout zwraca `SCORE:`
+- Miejsce: `src/footstats/ai/analyzer.py:1023, 1051` (oraz `:181-206`)
+- Kod:
+  ```python
+  return _zapytaj_typera(prompt, max_tokens=800)
+  ...
+  reasoning = _zapytaj_typera(prompt, max_tokens=600)
+  ```
+- Problem: Pominięcie `schemat` aktywuje domyślny `_BEZ_SCHEMATU`, czyli wstrzyknięcie `SCHEMAT_POJEDYNCZY_TYP` (`"JSON SCHEMA (OBOWIĄZKOWY - Zwróć wyłącznie JSON)"`) do promptu systemowego. Zgodnie z opisem w `:193-197` model `gpt-oss-120b` ściśle trzyma się schematu systemowego, więc zamiast tekstowej oceny kuponu (`build_kupon_prompt`) lub formatu kończącego się `SCORE: <0-100>` (`build_scout_prompt`) oddaje JSON pojedynczego typu. W `oceń_kupon()` brak linii `SCORE:` zawsze kończy się fallbackiem `score = _SCOUT_VETO_THRESHOLD` (50), więc filtr scout nigdy nie zawetuje kuponu (`score < 50`).
+- Pewność: wysoka
+
+### G-ai-3 · Guard C2 (`_nadpisz_tip_modelem`) emituje wyłączone `BTTS NO`, nie aktualizuje `kurs` i przepuszcza część surowych tipów LLM
+- Status: CZĘŚCIOWO: (1) POTWIERDZONE, łagodniej — `daily_agent.py:443-445` i tak usuwa nogę `BTTS NO` przy `BTTS_TWO_WAY=0` → kolejka odmrożenia; (2) ODRZUCONE — `_weryfikuj_noge` nadpisuje `kurs` realnym kursem finalnego typu; (3) ODRZUCONE — `quick_picks` zwraca płaskie `pw/pr/pp/bt/o25` (`core/quick_picks.py:398`); (4) luka projektowa (guard DC/innych linii O/U) → kolejka odmrożenia
+- Miejsce: `src/footstats/ai/analyzer_helpers.py:216, 247-248, 685-698`
+- Kod:
+  ```python
+  if t in _BTTS_YES:
+      return ("BTTS NO", True) if (bt is not None and bt < prog_2way) else (tip, False)
+  # :685-697
+  nowy, override = koryguj_tip_wg_modelu(typ, w.get("pw"), w.get("pr"), w.get("pp"), ...)
+  if override:
+      z["typ"] = nowy
+  ```
+- Problem: Cztery luki w guardzie C2: (1) `koryguj_tip_ou_btts` przy `bt < 45%` bezwarunkowo podmienia `"BTTS"` na `"BTTS NO"`, ignorując `config.BTTS_TWO_WAY=False` (`config.py:216`); (2) po podmianie `z["typ"]` nie aktualizuje `z["kurs"]` (ani `ev_netto`), więc do `_deduplikuj_kupony`/`_wymusz_40pct` i `_auto_zapisz_backtest` trafia nowy rynek z kursem odrzuconego typu; (3) `_nadpisz_tip_modelem` czyta tylko płaskie `w.get("pw"/"pr"/"pp"/"o25"/"bt")` bez fallbacku na `w["pred"]` (format `POISSON`/`weekly_picks`), przez co na takich wejściach oba guardy są no-opem; (4) `koryguj_tip_wg_modelu` sprawdza `tip not in ("1", "X", "2")` bez `.strip().upper()`, a rynki podwójnej szansy (`1X`/`X2`/`12`) oraz linie O/U inne niż 2.5 nie mają żadnego guardu i przechodzą jako surowy typ LLM.
+- Pewność: wysoka
+
+### G-ai-4 · `message.content == None` przy `finish_reason == "length"` na modelu reasoning wywala `ai_analiza_pewniaczki` przed fallbackiem A1
+- Status: NAPRAWIONE — PR #135
+- Miejsce: `src/footstats/ai/analyzer.py:138, 149, 244-246, 956`
+- Kod:
+  ```python
+  result = resp.choices[0].message.content
+  if resp.choices[0].finish_reason == "length":
+      result = _kontynuuj_uciety_json(client, messages, result)
+  ```
+- Problem: Gdy model reasoning (`openai/gpt-oss-120b`) wyczerpie `max_tokens` w fazie rozumowania, API zwraca `finish_reason="length"` z `message.content = None`. W `_kontynuuj_uciety_json` linia `:138` (`szacuj_tokeny(None)`) rzuca `TypeError`, blok `except` zwraca `partial` (`None`), a `_wyciagnij_json(None)` (`:956` → `re.search(..., None)`) rzuca nieobsłużony `TypeError`, przerywając `ai_analiza_pewniaczki` zanim wykona się ścieżka awaryjna A1 (`_dopisz_typy_z_modelu`). Podobnie `resp2.choices[0].message.content` będące `None` w `:149` rzuca `TypeError` przy konkatenacji `partial + None`.
+- Pewność: wysoka
+
+### G-ai-5 · `post_match_analyzer.analizuj_porazki()` nie łapie `RuntimeError` z `zapytaj_ai()`
+- Status: NAPRAWIONE — PR #135 (przebieg nie padał — `daily_agent.py:1025` łapie RuntimeError — ale pętla urywała się na pierwszej awarii)
+- Miejsce: `src/footstats/ai/post_match_analyzer.py:203-223` (por. `src/footstats/ai/client.py:453`)
+- Kod:
+  ```python
+  try:
+      reason = zapytaj_ai(prompt, max_tokens=300)
+  ...
+  except (ValueError, KeyError, TypeError, OSError) as e:
+      log.error("Błąd analizy ID=%s: %s", p["id"], e)
+      stats["errors"] += 1
+  ```
+- Problem: `zapytaj_ai()` przy niepowodzeniu Groqa i braku Ollamy (zawsze w Cloud Run) rzuca `RuntimeError` (`client.py:453`). Blok `except` w `:220` łapie tylko `(ValueError, KeyError, TypeError, OSError)`, więc pojedyncze 429/413 w połowie pętli przerywa cały przebieg nieobsłużonym `RuntimeError` zamiast zliczyć błąd w `stats["errors"]` i przejść dalej (analogicznie nie są łapane błędy sterownika DB z `_zapisz_feedback`).
+- Pewność: wysoka
+
+### G-ai-6 · Trzy kopie dopasowania meczu w `analyzer_helpers.py` używają `g in ms or a in ms` (kolizje drużyn)
+- Status: NAPRAWIONE — PR #135 (+ krok 3: jedna nazwa tylko gdy jednoznaczna, bo LLM skraca nazwy)
+- Miejsce: `src/footstats/ai/analyzer_helpers.py:326-335, 635-642, 669-676`
+- Kod:
+  ```python
+  for w in wyniki:
+      g = (w.get("gospodarz") or "").lower()
+      a = (w.get("goscie") or "").lower()
+      if (g and g in ms) or (a and a in ms):
+          return w
+  ```
+- Problem: Wszystkie trzy helpery (`_znajdz_mecz`, `_pred_dla`, `_w_dla`) zamiast dopasowywać obie strony meczu (jak `utils/normalize.py` + `team_similarity` w reszcie projektu), zwracają pierwszy element z `wyniki`, dla którego *którakolwiek* z nazw jest podciągiem `mecz_str`. Przy krótkich lub wspólnych nazwach (`Inter` vs `Inter Miami`, `Roma` w `Romania`, `Nice` w `Venice`) funkcja zwraca inny mecz, przez co `_nadpisz_tip_modelem`, `_nadpisz_pewnosc_modelem` i `_auto_zapisz_backtest` przypisują nodze cudze prawdopodobieństwa, `match_date`, `liga` i `factors`.
+- Pewność: wysoka
+
+---
+
+### P-ai-1 · Jedna wspólna warstwa wywołań Groqa w `client.py` (retry, circuit breaker, TPM, bezpieczne `content`)
+- Status: ODŁOŻONY — sensowne (3 miejsca tworzą klienta Groq), średni koszt: przeróbka monkeypatchy w testach
+- Miejsce: `src/footstats/ai/client.py:153-179, 340-380` (oraz `analyzer.py:124-275`, `trainer.py:119-185`)
+- Pomysł: Zastąpić trzy niezależne wywołania SDK/HTTP (`_groq_call_impl`, `_zapytaj_typera` + `_kontynuuj_uciety_json`, `ask_groq_trainer`) jedną funkcją w `client.py` przyjmującą `system_prompt`, `temperature` i opcjonalne `continue_on_length`, obejmującą poprawiony `@retry`, `groq_circuit`, pilnowanie budżetu TPM oraz `content or ""`.
+- Zysk: Zamyka rozjazd polityk (dziś `_zapytaj_typera` omija `groq_circuit` i `@retry`, a `trainer.py` nie ma budżetu TPM) i eliminuje klasę błędów z `G-ai-1` i `G-ai-4`; mierzalne redukcją miejsc tworzących klienta `Groq(...)` z 3 do 1 i testem circuit breakera dla typera.
+- Koszt/ryzyko: średni — wymaga dostosowania monkeypatchy w testach `analyzer.py` i `trainer.py`, bez zmian w promptach i formacie wyjścia.
+
+### P-ai-2 · Jeden helper dopasowania meczu i aktualizacja `kurs` przy nadpisaniu tipu C2
+- Status: CZĘŚCIOWO PRZYJĘTY — PR #135 (jeden helper dopasowania); część o `kurs` zbędna (patrz G-ai-3 pkt 2)
+- Miejsce: `src/footstats/ai/analyzer_helpers.py:326-335, 635-698`
+- Pomysł: Skonsolidować `_znajdz_mecz`, `_pred_dla` i `_w_dla` w jeden helper oparty o `normalize_team_name` i dopasowanie pary `(gospodarz, goscie)` (z `team_similarity` jako fallback), a w `_nadpisz_tip_modelem` czytać prawdopodobieństwa także z `w["pred"]`, respektować `BTTS_TWO_WAY` i po zmianie `z["typ"]` od razu aktualizować `z["kurs"]` z `w["odds"]` (przez `TYP_DO_ODDS_KEY`).
+- Zysk: Jednocześnie usuwa `G-ai-3` i `G-ai-6` oraz utrzymuje spójność `typ` ↔ `kurs` ↔ `pewnosc_pct` przed zapisem do `predictions` i przeliczeniem `kurs_laczny`; mierzalne testem niezmiennika po override.
+- Koszt/ryzyko: mały — lokalna refaktoryzacja w `analyzer_helpers.py`, bez zmiany kontraktu zewnętrznego.
+
+### P-ai-3 · Wyszukiwanie lekcji RAG po drużynach z całej tabeli `ai_feedback` (lub TF-IDF) zamiast wyłączonego `sentence-transformers`
+- Status: ODŁOŻONY — zmienia kontekst LLM, więc wymaga pomiaru wg procedury odmrożenia
+- Miejsce: `src/footstats/ai/rag.py:202-278`, `src/footstats/ai/analyzer.py:277-313, 899-914, 946-950`
+- Pomysł: Zamiast próbować ładować wyłączone na produkcji `sentence-transformers` w każdym przebiegu i przy każdym `_zapisz_feedback`, a także szukać podobnych meczów wyłącznie dla `wyniki[0]` w ostatnich 5 wpisach (`_pobierz_podobne_mecze`), wyszukiwać lekcje bezpośrednio po `team_home`/`team_away`/lidze w `ai_feedback JOIN predictions` (albo lekkim TF-IDF z już zainstalowanego `scikit-learn` z nazwami drużyn w `query_context`).
+- Zysk: Pętla feedbacku realnie trafia w lekcje dotyczące analizowanych drużyn ze wszystkich ~156+ wpisów zamiast zawsze spadać na 3 ostatnie chronologiczne i dublować je dla `wyniki[0]`; mierzalne udziałem trafień per-drużyna/liga w logach oraz brakiem ostrzeżeń `[RAG] Auto-embed nieudany`.
+- Koszt/ryzyko: mały — brak nowych zależności w obrazie i brak wpływu na zamrożony model Poissona.
