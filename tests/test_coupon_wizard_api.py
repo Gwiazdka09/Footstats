@@ -1,4 +1,5 @@
 """API flow for Coupon Creator (preview.html / App.jsx)."""
+from datetime import date
 import os
 
 import bcrypt
@@ -95,7 +96,7 @@ def test_wizard_place_or_bankroll_guard():
             ],
             "total_odds": 1.9,
             "stake_pln": 2.0,
-            "match_date": "2099-12-31",
+            "match_date": date.today().isoformat(),
         },
     )
     assert r.status_code in (200, 400)
