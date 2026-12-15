@@ -571,6 +571,7 @@ def _wyciagnij_json(tekst: str, szew: int | None = None) -> dict:
     bramki i zapis do `predictions` — a job i tak konczy sie exit=0. Dlatego
     najpierw probujemy naprawy, a nieodwracalna porazke logujemy jako ERROR.
     """
+    tekst = tekst or ""  # content=None od modelu (ucieta odpowiedz) → pusty tekst
     match = re.search(r"\{[\s\S]*\}", tekst)
     if match:
         try:
