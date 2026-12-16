@@ -577,3 +577,72 @@ Pliki nieprzeczytane (3/11): `__init__.py` (pusty), `scoring.py`, `output.py`.
 - Pomysł: Zamiast próbować ładować wyłączone na produkcji `sentence-transformers` w każdym przebiegu i przy każdym `_zapisz_feedback`, a także szukać podobnych meczów wyłącznie dla `wyniki[0]` w ostatnich 5 wpisach (`_pobierz_podobne_mecze`), wyszukiwać lekcje bezpośrednio po `team_home`/`team_away`/lidze w `ai_feedback JOIN predictions` (albo lekkim TF-IDF z już zainstalowanego `scikit-learn` z nazwami drużyn w `query_context`).
 - Zysk: Pętla feedbacku realnie trafia w lekcje dotyczące analizowanych drużyn ze wszystkich ~156+ wpisów zamiast zawsze spadać na 3 ostatnie chronologiczne i dublować je dla `wyniki[0]`; mierzalne udziałem trafień per-drużyna/liga w logach oraz brakiem ostrzeżeń `[RAG] Auto-embed nieudany`.
 - Koszt/ryzyko: mały — brak nowych zależności w obrazie i brak wpływu na zamrożony model Poissona.
+
+## scrapers-1 (2026-12-16)
+
+- G-scrapers-1-1 statystyki dla każdego meczu FT przed dopasowaniem — NAPRAWIONE — PR #136
+- G-scrapers-1-2 AET/PEN rozliczane golami ze 120 min (4 miejsca, w tym `evening_agent._wynik_z_fixture`) — NAPRAWIONE — PR #136
+- G-scrapers-1-3 `kursy_zamkniecia` w API — ODRZUCONE — używane tylko przez `evening_agent:322` i `clv_zalegle:99`
+- G-scrapers-1-4 `closing_odds._pasuje` prefiksem gubi skróty CSV — NAPRAWIONE — PR #136
+- G-scrapers-1-5 FlashScore `"fin"` podciągiem / regex bez `$` — NAPRAWIONE — PR #136 (OSError cache — ryzyko małe, bez zmian)
+- G-scrapers-1-6 `update_active_coupons` — NAPRAWIONE (usunięty martwy kod) — PR #136
+- G-scrapers-1-7 cache ESPN 6h z meczami w toku — NAPRAWIONE — PR #136
+- P-1-1 rozliczanie 90 min — PRZYJĘTY — PR #136; P-1-2 aliasy CLV — PRZYJĘTY (bez TTL) — PR #136; P-1-3 usunięcie martwego kodu — PRZYJĘTY — PR #136
+
+## model — przegląd modelu predykcyjnego (2026-12-16)
+
+Gemini: przegląd całości (luki + propozycja 2–3 metod uśrednionych + plan pomiaru). Weryfikacja: Sonnet, tylko odczyt, origin/main.
+Wszystkie punkty poza G-model-4 to **zmiany modelu** → wymagają decyzji użytkownika i procedury z
+`docs/superpowers/specs/2026-10-22-odmrozenie-modelu-design.md` (jedna zmiana / 1–2 tyg., reguła akceptacji przed pomiarem, revert).
+
+### G-model-1 — ensemble w prod miesza Poissona z Bzzoiro-ML, nie z kursami
+- Status: POTWIERDZONE — `quick_picks.py:~346-349` buduje `_p_bzz` z `_bzz_parse_prob(pred_ml)`; kursy (`ev.get("odds")`) nie wchodzą do `ensemble_probs`.
+  Waga `ENSEMBLE_MARKET_WEIGHT=0.70` (w `core/ensemble.py`, nie `config.py`) została zmierzona w walk-forward na **odmarżonych kursach**
+  (`core/wf_harness.py:117` `devig_1x2`), a wdrożona na Bzzoiro-ML. Parytet offline/live niezmierzony. Do tego prod miesza też bt/o25 z Bzzoiro,
+  a harness tylko 1X2. **Najważniejsze znalezisko przeglądu.** Decyzja użytkownika: albo podmienić ramię na devig kursów (zgodnie z pomiarem),
+  albo zmierzyć Bzzoiro osobno.
+
+### G-model-2 — `form._tabela_ratingow`: równa średnia 30 meczów, bez decay i shrinkage
+- Status: POTWIERDZONE — `form.py:43-70`; `_opponent_adjust` (`form.py:228`) wyłączony (`SCHEDULE_ADJUSTED_RATINGS=0`) i nie w `_baza_ligowa`. Zmiana modelu → kolejka odmrożenia.
+
+### G-model-3 — `poisson_bayesian`: brak filtra ligi/okna, macierz ucięta, DC tylko 1X2
+- Status: POTWIERDZONE — `config.py:120` `W_BAYESIAN=0.49`; docstring sam to przyznaje; `blend_dixon_coles` zmienia tylko pw/pr/pp → 1X2 rozjeżdża się z O/U/BTTS. Każda poprawka = osobna zmiana modelu.
+
+### G-model-4 — prefetch xG w `quick_picks` czyta złe klucze → no-op
+- Status: POTWIERDZONE — `quick_picks.py:~147-150` czyta `gospodarz/goscie`, a `scrapers/bzzoiro.py:207-208` daje `gosp/gosc`; `_top5_teams` pusty.
+  Formalnie bugfix, ALE naprawa de facto włącza niezwalidowany blend xG 20% (`poisson.py:540-562`, `wf_harness` ma `use_xg=False`).
+  Nie naprawiam bez decyzji: albo poprawić klucze razem z pomiarem, albo usunąć martwy prefetch.
+
+### G-model-5 — `lambda_optimizer` globalny, bez fortress/h2h; over25 normalizowane inaczej niż `prob_linii_goli`
+- Status: CZĘŚCIOWO — optymalizator już używa `predict_match` (rozjazd ścieżki częściowo naprawiony); brak fortress/h2h i per-liga potwierdzone;
+  `poisson.py:593` vs `:90-104` potwierdzone (stan_uczenia pilnuje ≤0,5 pp). Zmiana modelu.
+
+### G-model-6 — ClubElo tylko w podglądzie
+- Status: CZĘŚCIOWO — `cloud_draft.py:163-189` dopisuje `elo`/`elo_zgoda` jako sygnał informacyjny (świadomie poza selekcją), nie tylko w dry_run. Dodanie do ensemble = zmiana modelu.
+
+### P-model-1 — trzy źródła (Poisson/DC + Elo + devig rynku), log opinion pool, wagi przez stacking walk-forward
+- Status: ODŁOŻONY — sensowny kierunek, ale Gemini sam ocenia, że nie pobije czystego rynku (zgodne z pomiarem n=15460).
+  Pierwszy krok wynika z G-model-1: zanim dodamy trzecie źródło, ramię „rynek” musi być rynkiem. Decyzja użytkownika.
+
+### P-model-2 — plan pomiaru: NLL główna + RPS/Brier, holdout od 2024-01-01, ΔNLL ≥ 0,0010 przy |z| ≥ 2,64, bez regresji z < −2, >60% lig na plus
+- Status: PRZYJĘTY — jako szablon reguły akceptacji dla kolejnych zmian z kolejki odmrożenia (zgodny ze specem 2026-10-22, próg Šidáka).
+
+### P-model-3 — pierwszy krok: time-decay + shrinkage w `_tabela_ratingow` (+ klucze xG jako krok 0)
+- Status: ODŁOŻONY — kolejność do decyzji użytkownika; moja rekomendacja: najpierw G-model-1 (największa luka, mierzalna od razu na istniejącym harnessie).
+
+**Aktualizacja G-model-1 (audyt analityka 16.12):** ramię „Bzzoiro-ML” = kursy bez marży (zgodność 0,09 pp 1X2, 0,81 pp O2.5 na 59 meczach) → prod już miesza z rynkiem; parytet z pomiarem w praktyce jest. Walk-forward od nowa (n=34 573, holdout ≥2024): NLL maleje monotonicznie do w_rynek=1,0 we wszystkich 39 ligach; 0,85 vs 0,70: ΔNLL −0,00209 (1X2, z≈−12), −0,00106 (O/U, z≈−5,6). Zmiana wagi = decyzja użytkownika (filtr EV liczony wobec tych samych kursów → mniej typów value).
+
+## model-2 — nowe luki Gemini (2026-12-16)
+
+- G-model2-1 BTTS z marginałów pomija DC P(0,0) (~+0,5 pp) — POTWIERDZONE (mechanizm inny niż opis) — zmiana wartości → pomiar NLL BTTS
+- G-model2-2 surowe nazwy Bzzoiro do fortress/h2h/fatigue/classifier — POTWIERDZONE — zmienia λ → pomiar
+- G-model2-3 `w["pred"]` nie synchronizowane po korektach — NAPRAWIONE (sync) — PR #137; liczenie po kontuzjach (fit λ do ensemble) — zmiana modelu, kolejka
+- G-model2-4 dopasowanie meczu OR — NAPRAWIONE — PR #135
+- G-model2-5 `model_calibration.json` w prod, poza walk-forward — CZĘŚCIOWO — parytet do zmierzenia (wf use_calibration on/off)
+- G-model2-6 prefetch xG po Poissonie — NAPRAWIONE (usunięte, use_xg=False) — PR #137
+- G-model2-7 `P_MAP` podciągiem — NAPRAWIONE — PR #137
+- G-model2-8 `roznica_modeli` jednostki → +10 pkt zawsze w decision_score — POTWIERDZONE — naprawa zaostrza bramkę kuponu → reguła akceptacji przed zmianą
+- G-model2-9 strefy czasowe fallbacku — NAPRAWIONE — PR #137
+- G-model2-10 martwy arbitraż BetExplorer — NAPRAWIONE (usunięty) — PR #137
+- Audyt analityka (D1/D3/D5): zmyślone domyślne prawdopodobieństwa w kreatorze, AF Ekstraklasa 50/50/50, Bzzoiro brak→0 — NAPRAWIONE — PR #138
+- Uwagi Gemini do procedury (holdout 2024 dobór / 2025+ test, bootstrap po tygodniach, NLL per rynek) — PRZYJĘTE
