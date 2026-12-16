@@ -1,0 +1,648 @@
+# Tablica przeglądu: Gemini ↔ Claude
+
+Gemini dopisuje znaleziska (`/review-modul`, `/sprawdz-claude`), Claude je weryfikuje i naprawia.
+Protokół i statusy: `GEMINI.md`, sekcja „Współpraca z Claude”.
+
+Role: Claude = główny programista. Gemini = druga perspektywa (błędy + własne pomysły).
+
+Statusy znalezisk `G-…`: `OTWARTE` → `POTWIERDZONE` / `ODRZUCONE — <powód, plik:linia>` → `NAPRAWIONE — PR #<nr>`.
+Statusy pomysłów `P-…`: `NOWY` → `PRZYJĘTY — PR #<nr>` / `ODŁOŻONY — <dlaczego>` / `ODRZUCONY — <dlaczego>`.
+
+<!-- Nowe sekcje dopisuj poniżej, nie nadpisuj istniejących. -->
+
+
+## db (2026-12-13)
+
+Przejrzane pliki: `src/footstats/db/schema.py` (7809 B), `src/footstats/db/migrations.py` (29162 B).
+Pliki nieprzeczytane: brak (`src/footstats/db/__init__.py` ma 0 B).
+
+### G-db-1 · `_exec_statements` połyka każdy błąd SQL i oznacza migrację jako wykonaną
+- Status: NAPRAWIONE — PR #129 (waga: wysoka). sprawdzone uruchomieniem: brak tabeli i błąd składni przechodzą bez wyjątku (migrations.py:37-40), a wersja i tak trafia do `schema_migrations` (:563). Uwaga do naprawy: daily_agent.py:999-1000 i evening_agent.py:465-466 nie łapią `psycopg2.Error`, więc samo rzucenie wyjątku wywróci cały job
+- Miejsce: src/footstats/db/migrations.py:37-40 (oraz :15, :561-567)
+- Kod:
+  ```python
+  except _DB_ERRORS as e:
+      conn.execute("ROLLBACK TO SAVEPOINT mig_stmt")
+      conn.execute("RELEASE SAVEPOINT mig_stmt")
+      _log.warning("SQL ignored in %s (idempotent): %s", dialect, e)
+  ```
+- Problem: `_DB_ERRORS` łapie całe `psycopg2.Error` i `sqlite3.Error`, a nie tylko błędy „kolumna/tabela już istnieje”. Każdy realny błąd (błąd składni, deadlock, `lock_timeout`, brak tabeli/uprawnień, naruszenie constraintu) zostaje wycofany do savepointa i zalogowany jedynie jako `WARNING`, po czym `run_migrations()` (`:563-567`) i tak wpisuje wersję do `schema_migrations`. Taka migracja nigdy nie wykona się ponownie, zostawiając bazę cicho w połowie zmigrowaną (wbrew komentarzowi w `:346-347`).
+- Pewność: wysoka
+
+### G-db-2 · Nieprawidłowa składnia `ADD COLUMN IF NOT EXISTS` w migracjach SQLite
+- Status: NAPRAWIONE — PR #129 (waga: niska). SQLite zwraca `near "EXISTS": syntax error`, kolumny `user_id` nie powstają. Bez skutku na produkcji: utils/db.py:143-145 łączy się wyłącznie z Postgresem, więc gałąź SQLite działa tylko w testach
+- Miejsce: src/footstats/db/migrations.py:77-86 (oraz :142)
+- Kod:
+  ```python
+  "ALTER TABLE bankroll_state ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id)",
+  "UPDATE bankroll_state SET user_id = 1 WHERE user_id IS NULL",
+  "CREATE UNIQUE INDEX IF NOT EXISTS idx_bankroll_state_user ON bankroll_state(user_id)",
+  ```
+- Problem: SQLite nie obsługuje `IF NOT EXISTS` w `ALTER TABLE ... ADD COLUMN` (rzuca `OperationalError: near "NOT": syntax error`). Kolumny `user_id` dla `bankroll_state`, `bankroll_history` i `bot_settings` nie ma w `schema.py`, więc przez `G-db-1` dodanie kolumn, `UPDATE` i utworzenie indeksów cicho padają, a migracja 2 zostaje oznaczona jako wykonana. Dodatkowo wersja SQLite migracji 2 nie zdejmuje `CHECK (id = 1)` z `bankroll_state` ani `PRIMARY KEY (key)` z `bot_settings` (jak robi wersja PG w `:251,:258`).
+- Pewność: wysoka
+
+### G-db-3 · `seed_admin_user()` zostawia `is_admin = FALSE` dla `FOOTSTATS_USER != 'admin'` i łamie SQLite
+- Status: ODRZUCONE — mechanizm opisany poprawnie, ale `seed_admin_user()` jest wołane drugi raz po wszystkich migracjach (api/main.py:136, manage.py:64) i ustawia wtedy `is_admin = TRUE` (migrations.py:601-608). Część o SQLite nieosiągalna: utils/db.py:143-145 to tylko Postgres
+- Miejsce: src/footstats/db/migrations.py:596-618 (oraz :279, :572-573)
+- Kod:
+  ```python
+  import psycopg2.errors as _pg_errors
+  ...
+  except _pg_errors.UndefinedColumn:
+      # is_admin column not yet added (pre-migration v4) — will be set by v4
+  ```
+- Problem: (1) Gdy na świeżej bazie `FOOTSTATS_USER` != `'admin'`, wywołanie `seed_admin_user()` po migracji 1 wpada w `UndefinedColumn` i zapisuje usera bez `is_admin`, a migracja 4 (`:101,:279`) ustawia `is_admin = TRUE` wyłącznie `WHERE username = 'admin'` — seeded admin kończy `run_migrations()` z `is_admin = FALSE`. (2) Bezwarunkowy `import psycopg2.errors` i łapanie wyłącznie `_pg_errors.UndefinedColumn` kłóci się z opcjonalnością `psycopg2` (`:16`) i wysypuje się na SQLite (`sqlite3.OperationalError` / `ModuleNotFoundError`).
+- Pewność: wysoka
+
+### G-db-4 · `coupons.user_id` na świeżej bazie nigdy nie dostaje klucza obcego `REFERENCES users(id)`
+- Status: POTWIERDZONE (waga: niska) — dotyczy świeżej bazy, gdzie schema.py:51 działa przed migracją 2. Brak FK w schema.py jest świadomy (:48-49), ale nic go później nie dodaje. Stan bazy produkcyjnej NIE był sprawdzany
+- Miejsce: src/footstats/db/schema.py:51 (oraz src/footstats/db/migrations.py:248)
+- Kod:
+  ```sql
+  user_id          INTEGER,
+  -- migrations.py:248:
+  ALTER TABLE coupons ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id)
+  ```
+- Problem: `schema.py` tworzy `coupons.user_id` bez FK (bo `users` jeszcze nie istnieje), a migracja 2 używa `ADD COLUMN IF NOT EXISTS`. W PostgreSQL dla istniejącej kolumny całe polecenie `ADD COLUMN` (włącznie z inline `REFERENCES users(id)`) jest pomijane jako no-op, więc świeża baza nigdy nie ma FK z `coupons.user_id` do `users(id)`.
+- Pewność: wysoka
+
+### G-db-5 · `_detect_dialect()` po dowolnym błędzie Postgresa przełącza runner na SQLite
+- Status: NAPRAWIONE — PR #129 (potwierdzone częściowo, waga: niska). zła klasyfikacja i brak `rollback()` są prawdą, ale migracje SQLite NIE ruszą na Postgresie: po błędzie SQL `_ensure_migrations_table` (migrations.py:549) pada na `InFailedSqlTransaction` (sprawdzone atrapą połączenia). Realny skutek: mylący komunikat zamiast prawdziwej przyczyny
+- Miejsce: src/footstats/db/migrations.py:43-49
+- Kod:
+  ```python
+  try:
+      conn.execute("SELECT version()")
+      return "postgresql"
+  except Exception:  # noqa: BLE001 — DB probe, driver-specific exceptions vary
+      return "sqlite"
+  ```
+- Problem: Chwilowy błąd połączenia/uprawnień na PostgreSQL nie przerywa startu z realnym wyjątkiem, tylko klasyfikuje bazę jako `"sqlite"` — uruchamiając SQLite-owe migracje przeciwko Postgresowi i pomijając `_utwardz_supabase()` (`:575`). Po błędzie SQL na połączeniu PG brakuje też `rollback()`, więc transakcja zostaje w stanie `InFailedSqlTransaction`.
+- Pewność: średnia
+
+### G-db-6 · Zduplikowany indeks na `coupons(user_id)` o różnych nazwach
+- Status: POTWIERDZONE (waga: niska) — schema.py:57 i migrations.py:250; ten sam indeks tworzy też coupon_tracker.py:65. Koszt to zbędny zapis przy każdym kuponie, nie błąd wyników
+- Miejsce: src/footstats/db/schema.py:57 (oraz src/footstats/db/migrations.py:250)
+- Kod:
+  ```sql
+  CREATE INDEX IF NOT EXISTS idx_coupon_user    ON coupons(user_id);
+  -- migrations.py:250:
+  CREATE INDEX IF NOT EXISTS idx_coupons_user ON coupons(user_id)
+  ```
+- Problem: Różnica w nazwie (`idx_coupon_user` vs `idx_coupons_user`) powoduje utworzenie dwóch identycznych indeksów B-tree na tej samej kolumnie na każdej świeżej bazie.
+- Pewność: wysoka
+
+### P-db-1 · Transakcyjny advisory lock (`pg_advisory_xact_lock`) w `run_migrations()` zamiast wyścigów na `ALTER TABLE`
+- Status: PRZYJĘTY — PR #129. Po wzięciu locka wersję trzeba sprawdzić ponownie w tej samej transakcji. Postgres 16: wyszedł też wyścig przy zakładaniu `schema_migrations` na pustej bazie — naprawiony, 12/12 równoległych startów OK
+- Miejsce: src/footstats/db/migrations.py:542-578
+- Pomysł: Na początku wykonania pojedynczej migracji (albo całej pętli w jednej transakcji) na PostgreSQL wziąć `SELECT pg_advisory_xact_lock(<stały_klucz>)` i po uzyskaniu locka sprawdzić w `schema_migrations`, czy wersja nie została już zapisana przez równoległy kontener (API vs Cloud Run Job).
+- Zysk: Eliminuje równoczesne wyścigi na DDL/backfillach i pozwala bezpiecznie zawęzić `_exec_statements` wyłącznie do kodów „obiekt już istnieje” (`pgcode` `42701`/`42P07`/`42710`) bez ryzyka crashu przy równoległym starcie kontenerów. `pg_advisory_xact_lock` (zamiast sesyjnego) jest bezpieczny pod PgBouncer transaction-pooling.
+- Koszt/ryzyko: mały — kilka linii SQL w `run_migrations()`, bez wpływu na istniejące wpisy w `schema_migrations`.
+
+### P-db-2 · Usunięcie ręcznej duplikacji migracji 1–16 między dialektami SQLite i PostgreSQL
+- Status: ODŁOŻONY — rozjazd dialektów nie dotyka produkcji (utils/db.py:143-145). Jeśli już, prościej usunąć gałąź SQLite niż budować wspólne helpery
+- Miejsce: src/footstats/db/migrations.py:52-428
+- Pomysł: Zastąpić dwie osobne, ~370-liniowe listy migracji jedną definicją ze wspólnymi helperami dla różnic składni (`AUTO_PK`, `ADD COLUMN`, `DOUBLE PRECISION`/`REAL`), albo — skoro `utils.db.connect()` obsługuje wyłącznie PostgreSQL — wydzielić minimalny schemat lokalnego SQLite wyłącznie dla narzędzi backtestowych.
+- Zysk: Zamyka źródło rozjazdów między dialektami (jak `G-db-2`) i upraszcza dodawanie kolejnych migracji (17–19 już musiały rezygnować z `IF NOT EXISTS`, żeby współdzielić kod).
+- Koszt/ryzyko: średni — wymaga weryfikacji testów uruchamiających migracje na SQLite, ale nie zmienia numeracji ani efektu migracji na produkcji.
+
+
+## api (2026-12-13)
+
+Przejrzane pliki (8): `src/footstats/api/main.py`, `src/footstats/api/auth.py`, `src/footstats/api/limiter.py`, `src/footstats/api/cron_auth.py`, `src/footstats/api/routes/coupons.py`, `src/footstats/api/routes/admin_users.py`, `src/footstats/api/routes/bankroll.py`, `src/footstats/api/routes/settings.py`.
+Pliki nieprzeczytane: `src/footstats/api/walidacja_konta.py`, `src/footstats/api/routes/admin_opisy.py`, `src/footstats/api/routes/analyses.py`, `src/footstats/api/routes/model_stats.py`, `src/footstats/api/routes/status.py`, `src/footstats/api/routes/terminarz.py`, `src/footstats/api/routes/user_stats.py` (oraz pliki statyczne/HTML: `preview.html`, `polityka_prywatnosci.html`, `regulamin.html`, `static/legal.css`).
+
+### G-api-1 · `GET /api/stats/coupon-summary` szuka statusów `"WIN"`/`"LOSS"` zamiast `"WON"`/`"LOST"` i liczy serię od tyłu
+- Status: NAPRAWIONE — PR #130. Potwierdzone; GUI nie używa tego endpointu, więc użytkownicy tego nie widzieli
+- Miejsce: coupons.py:360-384 (oraz `:341-346`)
+- Kod:
+  ```python
+  if st == "WIN":
+      stats["win_count"] += cnt
+      stats["total_return"] += ret
+  elif st == "LOSS":
+      stats["loss_count"] += cnt
+  ```
+- Problem: Zarówno `core/coupon_tracker.py:11-12` (`STATUS_WON = "WON"`, `STATUS_LOST = "LOST"` — w `VALID_STATUSES` w ogóle nie ma `"WIN"`/`"LOSS"`), jak i `set_coupon_result()` (`coupons.py:697`) zapisują do bazy `"WON"` i `"LOST"` (sam `_SZABLON_RANKINGU` w `coupons.py:815` sprawdza `IN ('WON','WIN')`). W efekcie na produkcji `get_coupon_summary` wlicza stawki wszystkich kuponów (również `ACTIVE`/`PENDING`/`VOID`) do `total_stake`, ale dla kuponów `WON`/`LOST` nie nalicza `win_count`, `loss_count` ani `total_return` — zwracając `win_count = 0`, `total_return = 0.0` i `roi_percent = -100.0`. Dodatkowo `streak_rows` (`:341-346`) jest sortowane `ORDER BY created_at DESC` (od najnowszych), więc pętla zerująca `current = 0` na pierwszym nie-wygranym wierszu zwraca serię z *najstarszego* końca okna 20 kuponów zamiast bieżącej.
+- Pewność: wysoka
+
+### G-api-2 · Nieautoryzowane zatruwanie cache'u publicznego rankingu (`vary_by` pomija `limit` i `min_coupons`)
+- Status: NAPRAWIONE — PR #130. Potwierdzone (coupons.py:840, :965)
+- Miejsce: coupons.py:839-841 (oraz `:964-966`)
+- Kod:
+  ```python
+  @router.get("/leaderboard")
+  @cached_response(ttl_seconds=1800, vary_by=["sort", "days"])
+  def get_leaderboard(min_coupons: int = 2, limit: int = 20, sort: str = "win_rate", days: int = 0):
+  ```
+- Problem: Ponieważ ani `get_leaderboard`, ani `get_user_shared_coupons` (`:964-966`, `vary_by=["username"]`) nie przyjmują `request: Request`, `core/response_cache.py:50-56,176` buduje klucz cache wyłącznie z nazwy funkcji i pól z `vary_by`, całkowicie ignorując `limit` oraz `min_coupons`. Oba endpointy są publiczne (bez auth) i mają długi TTL (30 min i 10 min). Skutek na produkcji: dowolny anonimowy klient wysyłając `GET /api/leaderboard?limit=0` (albo `min_coupons=9999`) lub `GET /api/leaderboard/<user>/coupons?limit=0` na zimnym cache'u zapisuje pustą listę `[]` i serwuje pusty ranking / puste kupony wszystkim użytkownikom przez 10–30 minut.
+- Pewność: wysoka
+
+### G-api-3 · `POST /api/coupon/place` pomija limity rozmiaru nóg/tekstów i ma wyścig TOCTOU na `bankroll_state`
+- Status: NAPRAWIONE — PR #130. Postgres 16: stawka za saldo wydane w równoległej transakcji → main przyjmuje, #130 odmawia
+- Miejsce: coupons.py:528-583 (por. `:180-196`, `:240-273`)
+- Kod:
+  ```python
+  row = conn.execute(
+      "SELECT balance FROM bankroll_state WHERE user_id = ?", (user_id,)
+  ).fetchone()
+  balance = float(row["balance"]) if row else 0.0
+  if req.stake_pln > balance:
+  ```
+- Problem: (1) Limity z audytu (`_MAX_NOG_KUPONU = 30`, `_MAX_TEXT_LEN = 120`) zostały dodane w `_validate_manual_coupon` (`:240,269`), ale `place_coupon` (`PlaceCouponRequest`/`SelectionItem`) nie ogranicza ani liczby elementów w `req.selections`, ani długości pól `home`, `away`, `tip`. Z otwartą rejestracją jedno żądanie może zapisać wielomegabajtowy `legs_json` (i `bankroll_history.description`), powodując 504 przy późniejszym `GET /api/coupons`. (2) Sprawdzenie salda i `UPDATE bankroll_state SET balance = ?` (`:575`) nie używają `FOR UPDATE` ani atomowego `UPDATE ... SET balance = balance - ? WHERE user_id = ? AND balance >= ?` — dwa równoległe żądania `POST /api/coupon/place` czytają ten sam `balance`, oba przechodzą walidację i tworzą kupony, a drugi `UPDATE` nadpisuje saldo pierwszego (podwójne wydanie bankrollu i rozjazd `bankroll_history`).
+- Pewność: wysoka
+
+### G-api-4 · `POST /api/bankroll` przepuszcza `NaN`/`Infinity`, psując stan konta i omijając kontrolę bankrollu
+- Status: NAPRAWIONE — PR #130 (NaN, nieskończoność, górna granica). Ręczna korekta salda nadal nie trafia do `bankroll_history`
+- Miejsce: bankroll.py:21-34 (oraz skutek w coupons.py:548)
+- Kod:
+  ```python
+  @router.post("/bankroll")
+  def update_bankroll(data: BankrollUpdate, user_id: int = Depends(require_auth)):
+      if data.balance < 0:
+          raise HTTPException(status_code=400, detail="Saldo nie może być ujemne")
+  ```
+- Problem: `BankrollUpdate.balance` jest zwykłym `float` bez sprawdzenia `math.isfinite` ani górnego limitu (inaczej niż `coupons.py:207-215`). W Pythonie `float("nan") < 0` i `float("inf") < 0` dają `False`, a PostgreSQL zapisuje `NaN`/`Infinity` w kolumnie `DOUBLE PRECISION`/`REAL` (commit wykonuje się przed serializacją odpowiedzi JSON, która dopiero potem rzuca 500 `Out of range float values`). Skutek na produkcji: użytkownik może zapisać `NaN` jako saldo, co trwale psuje odpowiedzi JSON korzystające z salda (500), a w `place_coupon` (`coupons.py:548`) warunek `req.stake_pln > float("nan")` daje `False` — całkowicie omijając sprawdzenie wystarczającego bankrollu. Dodatkowo `update_bankroll` nie dopisuje ręcznej korekty do `bankroll_history`, przez co wykres historii rozjeżdża się z bieżącym saldem.
+- Pewność: wysoka
+
+### G-api-5 · `POST /api/settings` nie unieważnia 30-minutowego cache'u `GET /api/settings`
+- Status: NAPRAWIONE — PR #130. Przy okazji: nagłówek `max-age` pozwalał przeglądarce podać dane konta innemu użytkownikowi tego samego komputera; teraz `no-store`
+- Miejsce: settings.py:31-33 oraz :64-83
+- Kod:
+  ```python
+  @router.get("/settings")
+  @cached_response(ttl_seconds=1800, vary_by=["user_id"])
+  def get_settings(user_id: int = Depends(require_auth)):
+  ```
+- Problem: `update_settings` (`POST /api/settings`) zapisuje zmiany do `bot_settings`, ale w przeciwieństwie do mutujących endpointów w `routes/coupons.py` (`:585,615,751,771,957`) nie wywołuje `clear_response_cache()`. Skutek na produkcji: po zapisaniu nowych ustawień (np. `kelly_fraction`, progów) użytkownik dostaje `200 OK`, ale po odświeżeniu lub ponownym wejściu w Ustawienia `GET /api/settings` nadal zwraca stare wartości z cache'u nawet przez 30 minut (`X-Cache: HIT`).
+- Pewność: wysoka
+
+### G-api-6 · Logowanie e-mailem i reset hasła nie normalizują wielkości liter ani spacji w `email`
+- Status: NAPRAWIONE — PR #130. Potwierdzone (auth.py:113, :575-580)
+- Miejsce: auth.py:249-251 oraz :575-580 (por. `:64`)
+- Kod:
+  ```python
+  user = get_user_by_username(req.username)
+  if not user and "@" in req.username:
+      user = get_user_by_email(req.username)
+  ```
+- Problem: `RegisterRequest.email_valid` (`auth.py:64`) normalizuje adres przez `v.strip().lower()`, więc w PostgreSQL wszystkie adresy są małymi literami. Natomiast `login` (`:251`) i `ForgotPasswordRequest.email_valid` (`:578-580`) przekazują e-mail do `WHERE email = ?` bez `.strip().lower()` (w PG porównanie `=` rozróżnia wielkość liter). Skutek na produkcji: na telefonach (autokapitalizacja pierwszej litery, np. `Jan@gmail.com`) lub po wklejeniu ze spacją logowanie e-mailem zwraca `401`, a `/api/auth/forgot-password` po cichu nie znajduje konta i zwraca generyczne `200` bez wysłania maila — użytkownik nie może odzyskać hasła i nie widzi żadnego błędu.
+- Pewność: wysoka
+
+### P-api-1 · Unieważnianie cache'u per-user / per-prefiks zamiast globalnego `clear_response_cache()`
+- Status: ODŁOŻONY — sensowne, ale bez pomiaru nie wiadomo, czy globalne czyszczenie cache w ogóle przeszkadza przy obecnym ruchu
+- Miejsce: coupons.py:585,615,751,771,957 (oraz `src/footstats/core/response_cache.py:228-246`)
+- Pomysł: Zamiast czystego hasha MD5 jako klucza w `response_cache.py` dodać jawny prefiks `f"{func.__name__}:{user_id}:"`, dzięki czemu `clear_response_cache(prefix=...)` zadziała selektywnie. Zapis kuponu przez jednego użytkownika czyściłby tylko jego wpisy (`coupons`, `coupon-summary`), a zmiana `shared`/`leaderboard_opt_in` dodatkowo prefiks `leaderboard` — bez czyszczenia współdzielonego `/api/matches/today` (10 min TTL) ani cache'u innych użytkowników.
+- Zysk: Zapis kuponu jednego użytkownika nie wymusza ponownego pobierania kilku stron z Bzzoiro API dla wszystkich pozostałych (mniejsze ryzyko 504 i zużycia limitu Bzzoiro); efekt mierzalny przez udział `X-Cache: HIT` i liczbę zapytań do Bzzoiro w logach Cloud Run.
+- Koszt/ryzyko: mały — kilka linii w `response_cache.py` + przekazanie prefiksu w istniejących wywołaniach `clear_response_cache(...)`.
+
+### P-api-2 · Jedno źródło prawdy dla `ENV` w `main.py` i jawne granice `Query(...)` dla `limit`/`days`
+- Status: PRZYJĘTY częściowo — PR #130 (zakresy `limit`/`days`). Część o `ENV` odłożona: produkcja ustawia `ENV` w cd.yml:120
+- Miejsce: main.py:145,372,389, coupons.py:307,327,841,966, bankroll.py:41
+- Pomysł: (1) Zastąpić trzy osobne odczyty `os.environ.get("ENV", ...)` w `main.py` jedną funkcją `_czy_produkcja()` z bezpiecznym domyślnym `"production"` — dziś `_mcp_enabled()` (`:393`) ma domyślnie `"" != "production"` (`True`), więc brak `ENV` uruchamia `/mcp` mimo że `/docs` i `/metrics` domyślnie zakładają produkcję (na Cloud Run chroni przed tym wyłącznie `cd.yml:120`). (2) Dodać `Query(default=..., ge=1, le=...)` do parametrów `limit` i `days` w `coupons.py` i `bankroll.py`, bo ujemny `limit` daje dziś 500 z Postgresa (`InvalidRowCountInLimitClause`), a duże `days` w `get_coupon_summary` rzuca nieobsłużony `OverflowError` z `timedelta`.
+- Zysk: Eliminuje klasę błędów 500 ze zniekształconych query stringów (422 zamiast 500 w Sentry) oraz usuwa rozjazd fail-open/fail-closed dla zmiennej `ENV` przy starcie API poza `cd.yml`.
+- Koszt/ryzyko: mały — brak zmiany kontraktu dla poprawnych zapytań, kilka adnotacji `Query` i jeden helper w `main.py`.
+
+## core-2 (2026-12-13)
+
+Przejrzane pliki (8): `src/footstats/core/coupon_settlement.py`, `src/footstats/core/coupon_tracker.py`, `src/footstats/core/match_linker.py`, `src/footstats/core/bankroll.py`, `src/footstats/core/user_stats.py`, `src/footstats/core/clv_tracker.py`, `src/footstats/core/clv_zalegle.py`, `src/footstats/core/system_paper.py`.
+Pliki nieprzeczytane (17): `bet_builder.py`, `betbuilder_rules.py`, `markets.py`, `rynki.py`, `rynki_dziennika.py`, `ranking_rynkow.py`, `value_bet.py`, `kelly.py`, `quick_picks.py`, `weekly_picks.py`, `match_tips.py`, `system_coupons.py`, `risk_proposals.py`, `flip_advisor.py`, `decision_score.py`, `rozrzut_kursow.py`, `odds_store.py`.
+
+### G-core-2-1 · Anulowanie (`VOID`) kuponu `ACTIVE` w `settle_active_coupons` nie zwraca stawki na `bankroll_state`
+- Status: NAPRAWIONE — PR #131. Zwrot tylko dla kuponów zdejmujących stawkę (kreator `accumulator`, agent `A`); sprawdzone na Postgresie 16
+- Miejsce: `src/footstats/core/coupon_settlement.py:702-731`
+- Kod:
+  ```python
+  cur = conn.execute(
+      "UPDATE coupons SET status='VOID', settled_at=CURRENT_TIMESTAMP,"
+      " legs_json=? WHERE id=? AND status='ACTIVE'",
+      (json.dumps(updated_legs, ensure_ascii=False), coupon_id),
+  )
+  ```
+- Problem: Przy tworzeniu kuponu z kreatora (`POST /api/coupon/place`, `api/routes/coupons.py:573-583`) `stake_pln` jest od razu odejmowane od `bankroll_state` (z wpisem `BET` w `bankroll_history`). Gdy ten kupon trafi następnie na anulowanie w `settle_active_coupons` (wołanym przez `/api/cron/settle` w `api/routes/coupons.py:1023`, `daily_agent.py:1030` i `/api/coupons/settle`) — czy to po dogrywce/karnych (`:702-717`), czy po `VOID_AFTER_DAYS` bez wyniku (`:719-747`) — żadna ze ścieżek nie zwraca `stake_pln` na `bankroll_state` ani nie dopisuje `REFUND` do `bankroll_history` (mimo że `bankroll.py:44` definiuje `tx_type='REFUND'`). Również `evening_agent.py:606` kredytuje wyłącznie `WON`. Realny skutek dla użytkownika: przy anulowanym kuponie (np. mecz pucharowy z dogrywką/karnymi albo brak wyniku w źródłach) odjęta stawka znika na stałe z salda bankrollu, jakby kupon był przegrany.
+- Pewność: wysoka
+
+### G-core-2-2 · `init_coupon_tables()` i `_ensure_clv_column()` wykonują `ALTER TABLE predictions` przy każdym CRUD/CLV, biorąc `ACCESS EXCLUSIVE` lock na produkcji
+- Status: NAPRAWIONE — PR #131. DDL raz na proces (`functools.cache`); błąd nie jest zapamiętywany jako sukces (uwaga Gemini z re-review)
+- Miejsce: `src/footstats/core/coupon_tracker.py:67-69` (wołane przez `:87, :124, :170, :187, :217, :245`) oraz `src/footstats/core/clv_tracker.py:27-35` (wołane przez `:62, :103, :272`)
+- Kod:
+  ```python
+  conn.execute(
+      "ALTER TABLE predictions ADD COLUMN IF NOT EXISTS coupon_id INTEGER REFERENCES coupons(id)"
+  )
+  ```
+- Problem: `init_coupon_tables()` otwiera osobne połączenie z puli i wykonuje 5 instrukcji DDL — w tym `ALTER TABLE predictions ADD COLUMN IF NOT EXISTS ...` — przy każdym wywołaniu `save_coupon`, `update_coupon_status`, `get_active_coupons`, `get_draft_today`, `promote_to_active` i `get_coupon_legs`. Na produkcji wywołują to m.in. `POST /api/coupon/manual` (`api/routes/coupons.py:603,613` — dwukrotnie w jednym żądaniu HTTP), `PATCH /api/coupon/{id}/result` (`:744`), `settle_manual_coupons` (`coupon_settlement.py:1163`), `evening_agent.py:598` i `system_paper.py:142,180,186` (2N+1 razy na przebieg). W PostgreSQL `ALTER TABLE` zawsze pobiera blokadę `ACCESS EXCLUSIVE` na `predictions` zanim sprawdzi istnienie kolumny, blokując równoległe odczyty i zapisy na tej tabeli (`/api/coupon/preview-signal`, `/api/cron/pipeline-health`, `daily_agent`). Analogicznie `clv_tracker._ensure_clv_column()` (`:31-35`) wykonuje `ALTER TABLE predictions ADD COLUMN clv_closing_odds REAL` bez `IF NOT EXISTS`, prowokując błąd `DuplicateColumn` i lock przy każdym wywołaniu, mimo że kolumny tworzą już `schema.py`/`migrations.py` przy starcie. Realny skutek dla użytkownika: zbędne zużycie puli połączeń (`maxconn=10`) oraz ryzyko kolejek blokad i timeoutów na endpointach czytających `predictions` (np. podgląd sygnału w dzienniku).
+- Pewność: wysoka
+
+### G-core-2-3 · Częściowy zapis `legs_json` (`PARTIAL`) w `settle_active_coupons` nie ma warunku `AND status='ACTIVE'`
+- Status: NAPRAWIONE — PR #131
+- Miejsce: `src/footstats/core/coupon_settlement.py:759-762` (por. `:706, :726, :803`)
+- Kod:
+  ```python
+  with _connect() as conn:
+      conn.execute(
+          "UPDATE coupons SET legs_json=? WHERE id=?",
+          (json.dumps(updated_legs, ensure_ascii=False), coupon_id),
+      )
+  ```
+- Problem: Wszystkie trzy zapisy zmieniające status kuponu w `settle_active_coupons` (`:706`, `:726`, `:803`) pilnują współbieżności przez CAS-guard `AND status='ACTIVE'`, ale zapis częściowy (`PARTIAL`) w `:760` go nie ma. Na produkcji `settle_active_coupons` chodzi z `/api/cron/settle`, `daily_agent.py:1030` i `/api/coupons/settle`, a obok niego istnieje `evening_agent.py:598`. Jeśli wolniejszy przebieg `settle_active_coupons` (odpytujący zewnętrzne API) odczyta kupon jako `ACTIVE`, a inny przebieg w tym czasie rozliczy go do `WON`/`LOST`, gałąź `PARTIAL` nadpisze `legs_json` rozliczonego kuponu niepełnym stanem (`result: None, leg_won: None`, bez `clv_closing`). Realny skutek dla użytkownika: w Historii rozliczony kupon `WON`/`LOST` traci wyniki poszczególnych meczów i oznaczenia trafienia nóg, a telemetria CLV traci wpisane wcześniej `clv_closing`.
+- Pewność: wysoka
+
+### G-core-2-4 · `settle_manual_coupons` pobiera statystyki ESPN (rożne/GOL/SOT) po `mdate` kuponu zamiast po dacie dopasowanego meczu
+- Status: NAPRAWIONE — PR #131
+- Miejsce: `src/footstats/core/coupon_settlement.py:1106-1114` (por. `:208-241, :1065-1071` oraz `src/footstats/scrapers/sources/espn_stats.py:76-85`)
+- Kod:
+  ```python
+  if correct is None and wymaga_statystyk(leg.get("tip", "")):
+      correct = oblicz_tip_correct(
+          leg.get("tip", ""), wynik,
+          statystyki=_statystyki_nogi(
+              stat_cache, home, away,
+              str(_data_poprawna(leg.get("match_date")) or mdate)))
+  ```
+- Problem: Formularz dziennika pozwala podać jedną datę na cały kupon bez osobnej daty przy każdej nodze (przypadek kuponu Pn + Sob wprost obsłużony w `_okno_nogi` oknem `[mdate-1, mdate+7]`). `link_leg` dopasowuje późniejszą nogę (np. mecz sobotni przy `mdate` z poniedziałku) i zwraca faktyczną datę w `lr.prediction["match_date"]`. Linia `:1113` ignoruje jednak tę datę i przekazuje do `_statystyki_nogi` samo `mdate` (poniedziałek), a `espn_stats._znajdz_zdarzenie` (`espn_stats.py:84`) przeszukuje wyłącznie okno `d-1..d+1`. Realny skutek dla użytkownika: wielodniowy kupon dziennika z nogą statystyczną (`Corners`, `GOL:`, `SOT:` lub Bet Builder z takim członem) nigdy nie rozliczy się automatycznie przez `/api/cron/settle-manual` mimo obecności meczu w bazie i statystyk w ESPN — użytkownik musi go zamknąć ręcznie.
+- Pewność: wysoka
+
+### G-core-2-5 · `settle_active_coupons` ignoruje datę pojedynczej nogi i szuka wyników tylko w `[match_date_first, match_date_first+1]`
+- Status: NAPRAWIONE — PR #131. Kreator i agent zapisują dzień meczu przy nodze; data od dziś do +14 dni
+- Miejsce: `src/footstats/core/coupon_settlement.py:636-670` (oraz `:458-461`)
+- Kod:
+  ```python
+  match_date = row["match_date_first"]
+  mdate = match_date[:10]
+  ...
+  res = _find_leg_result(home, away, mdate, fixtures_cache, fdb_cache, api_key, fdb_key)
+  ```
+- Problem: Przy wyłączonej bramce API-Football (`evening_agent.py:433, 504-510`) jedynym działającym rozliczeniem kuponów nie-manualnych na produkcji jest `settle_active_coupons` (`/api/cron/settle`, `daily_agent.py:1030`). Tymczasem `/api/matches/today` (`api/routes/coupons.py:404`) zwraca mecze z okna 48h (dziś, jutro, pojutrze), `place_coupon` (`:570`) przy braku `req.match_date` wpisuje `match_date_first = dziś`, a `daily_agent` działa na domyślnym `--dni 3`. W pętli po nogach `:670` przekazuje do `_find_leg_result` wyłącznie `mdate = match_date_first[:10]` (nie sprawdza `leg.get("match_date")` ani `leg.get("data")`), a `_find_leg_result` (`:458-461`) pyta źródła tylko o `mdate` i `mdate+1`. Realny skutek dla użytkownika: akumulator z kreatora zawierający mecz rozgrywany 2+ dni po `match_date_first` nigdy nie dostaje wyniku tej nogi, wisi `ACTIVE` przez 10 dni i kończy jako `VOID` — bez wypłaty wygranej (i przez `G-core-2-1` również bez zwrotu stawki).
+- Pewność: wysoka
+
+### G-core-2-6 · Wyścig TOCTOU i zagnieżdżone połączenia z puli w `bankroll.update_bankroll` / `coupon_settlement`, plus fałszywy stop-loss przy saldzie `0.0`
+- Status: NAPRAWIONE — PR #131. Postgres 16: 40 równoległych wpłat → main 124 zł, po poprawce 140 zł
+- Miejsce: `src/footstats/core/bankroll.py:46-59` (oraz `:128-133`), `src/footstats/core/coupon_settlement.py:819-828`
+- Kod:
+  ```python
+  with _connect() as conn:
+      current = get_current_bankroll(user_id)
+      new_balance = current + change
+      ...
+      conn.execute(
+          "UPDATE bankroll_state SET balance = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
+          (new_balance, user_id),
+      )
+  ```
+- Problem: (1) `update_bankroll` (`bankroll.py:46-54`, wołane przez `credit_win` z `evening_agent.py:612`) trzyma otwarte połączenie z puli (`maxconn=10` w `utils/db.py:31`) i wewnątrz tego bloku wywołuje `get_current_bankroll` (kolejne połączenia z tej samej puli — ryzyko zakleszczenia puli przy współbieżności oraz odczyt salda poza transakcją zapisu). (2) Analogicznie `coupon_settlement.py:819-828` (wołane przez `/api/cron/settle` równolegle z ruchem API) wykonuje `SELECT balance` bez `FOR UPDATE` i nadpisuje `bankroll_state.balance` wartością absolutną zamiast atomowego `balance = balance + ?`. Jeśli w tym samym oknie użytkownik postawi kupon (`POST /api/coupon/place`) lub zmieni saldo (`POST /api/bankroll`), jedna operacja cicho nadpisuje drugą (rozjazd `bankroll_state` z `bankroll_history`). (3) W `check_daily_stop_loss` (`bankroll.py:130-133`, wołane przez `daily_agent.py:887,905`) warunek `daily_loss >= bankroll * DAILY_MAX_LOSS_PCT` dla `bankroll == 0.0` i `daily_loss == 0.0` daje `0.0 >= 0.0` → `True`, generując fałszywy alarm stop-loss (a przy `STOP_LOSS_ZATRZYMUJE=1` blokadę przebiegu) przy zerowej liczbie zakładów danego dnia. Realny skutek dla użytkownika: możliwość utraty wypłaty albo potrącenia stawki przy równoczesnym rozliczeniu i postawieniu kuponu w GUI oraz fałszywe alarmy/blokady stop-loss przy wyzerowanym saldzie.
+- Pewność: wysoka
+
+### P-core-2-1 · Jedna atomowa ścieżka mutacji `bankroll_state` (`balance = balance + ? RETURNING balance`) dla rozliczeń (`WIN` i `REFUND`)
+- Status: PRZYJĘTY — PR #131 (`bankroll.zmien_saldo`)
+- Miejsce: `src/footstats/core/bankroll.py:43-92` oraz `src/footstats/core/coupon_settlement.py:702-731, 816-847`
+- Pomysł: Zastąpić powielony SQL z `coupon_settlement.py:819-841` oraz nieatomowy zapis z zagnieżdżonym połączeniem w `bankroll.py:46-60` jedną funkcją wykonującą atomowe `UPDATE bankroll_state SET balance = balance + ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ? RETURNING balance` (na przekazanym `conn`, w tej samej transakcji co zmiana statusu kuponu i zapis `bankroll_history`). Użyć tej samej funkcji także do zwrotu stawki (`tx_type='REFUND'`) przy `VOID` kuponów, które pobrały stawkę z `bankroll_state` (nie-manualnych, z wyłączeniem paper-tradingu `System`, gdzie `system_paper.py` nie wywołuje `process_bet`).
+- Zysk: Usuwa duplikację logiki bankrollu między `coupon_settlement.py` a `bankroll.py`, zamyka wyścigi TOCTOU przy równoczesnym obstawianiu i rozliczaniu oraz eliminuje utratę stawki przy `VOID`. Mierzalne testem współbieżności oraz niezmiennikiem `bankroll_state.balance == start + SUM(bankroll_history.change_pln)`.
+- Koszt/ryzyko: mały — lokalna refaktoryzacja w dwóch plikach, bez migracji schematu i bez zmiany kontraktu API.
+
+### P-core-2-2 · Sortowanie `user_stats` po `COALESCE(settled_at, created_at)` i uzupełnianie `leg_won=True` przy ręcznym `WON`
+- Status: ODŁOŻONY — zmienia znaczenie statystyk użytkownika (seria, rynki z dziennika); osobna decyzja, nie poprawka błędu
+- Miejsce: `src/footstats/core/user_stats.py:139-203, 356-384` (oraz zapis w `src/footstats/api/routes/coupons.py:744`)
+- Pomysł: (1) Tabela `coupons` ma już kolumnę `settled_at` (`coupon_tracker.py:61,145`, `coupon_settlement.py:802`), więc `get_user_stats` (seria) i `get_progress_series` (krzywa postępu) mogą sortować po `COALESCE(settled_at, created_at)` zamiast wyłącznie po `created_at` (komentarz w `user_stats.py:183-185` jest już nieaktualny). (2) Przy ręcznym oznaczeniu kuponu dziennika jako `WON` (`set_coupon_result`) każda noga na kuponie z definicji weszła — dopisanie `leg_won=True` nogom bez wyniku włączy ręcznie rozliczone wygrane kupony do `get_market_stats` (`/api/stats/markets`), które dziś całkowicie je pomija.
+- Zysk: Krzywa postępu i seria odzwierciedlają realną kolejność rozstrzygnięć (kupon na weekend zapisany w poniedziałek nie przekłamuje serii z tygodnia), a statystyki skuteczności wg rodzaju typu przestają gubić próbę z lig rozliczanych ręcznie. Mierzalne wzrostem liczności prób `n` zwracanych przez `/api/stats/markets`.
+- Koszt/ryzyko: mały — zmiana `ORDER BY` w dwóch zapytaniach `SELECT` w `user_stats.py` i opcjonalny update `legs_json` przy ręcznym `WON`; pełna zgodność wsteczna dla starych wierszy z `settled_at IS NULL`.
+
+## core-1 (2026-12-15)
+
+Przeczytane pliki (8/27): poisson.py, poisson_bayesian.py, form.py, h2h.py, ensemble.py, ml_features.py, calibration.py, probability_calibrator.py.
+
+### G-core-1-1 · Błędna matematyka BTTS przy korekcie Dixona-Colesa
+- Status: POTWIERDZONE — BTTS liczony z rozkładów brzegowych, pomija korektę DC; przy rho=−0,04 zaniżony o 0,3–0,5 pp (Sonnet przeliczył funkcjami modułu). Zmienia prognozy BTTS → do kolejki odmrożenia (reguła akceptacji przed pomiarem), nie poprawka w ciemno; test `test_tau_nie_rusza_over25_ani_btts` utrwala obecne zachowanie
+- Miejsce: poisson.py:80
+- Kod: `btts = float((1 - pmf_g[0]) * (1 - pmf_a[0]))`
+- Problem: Docstring (l. 68–70) błędnie twierdzi, że `btts` jest niezależne od `rho`. W rzeczywistości korekta $\tau$ modyfikuje komórkę `(1, 1)` (mnoży ją przez `1 - rho`), która **należy** do zdarzenia BTTS (`i >= 1, j >= 1`), natomiast pozostałe trzy korygowane komórki `(0,0), (0,1), (1,0)` leżą poza BTTS. Liczenie `btts` z nieskorygowanych (i nienormalizowanych za obcięcie na `N`) rozkładów brzegowych `pmf_g`/`pmf_a` zamiast `float(M[1:, 1:].sum())` daje wynik niespójny z macierzą `M` (przy `rho < 0` systematycznie zaniżony o $|\rho| \cdot P(1,1)$).
+- Pewność: wysoka
+
+### G-core-1-2 · Lookahead i wyciek sezonu w domyślnym `use_xg=True` + ciche połykanie błędów
+- Status: ODRZUCONE — na produkcji brak lookahead: odtwarzanie historii podaje `use_xg=False` (wf_harness.py:101, lambda_optimizer.py:184), cache xG to bieżący zrzut z TTL. Ryzyko tylko w doraźnych skryptach
+- Miejsce: poisson.py:544-546
+- Kod:
+  ```python
+  _season = _dt.now().year if _dt.now().month >= 7 else _dt.now().year - 1
+  xg_h = _cache_get(_to_slug(g), _season) or {}
+  xg_a = _cache_get(_to_slug(a), _season) or {}
+  ```
+- Problem: `predict_match` ma domyślnie `use_xg=True` i wyznacza sezon Understat z `datetime.now()` zamiast z daty meczu. Każde wywołanie na danych historycznych bez jawnego `use_xg=False` domiesza z wagą 20% średnie xG z bieżącego sezonu (przyszłość + obcy sezon). Dodatkowo zarówno tutaj (l. 560–561), jak i w bloku `use_calibration` (l. 531–532), wyjątki są połykane przez `pass` bez żadnego logu.
+- Pewność: wysoka
+
+### G-core-1-3 · Zerowanie `forma_g`/`forma_a` i odwrócone średnie ligowe gościa w `_baza_ligowa`
+- Status: POTWIERDZONE częściowo — λ, 1X2, O/U i BTTS bez zmian (poisson.py:190-191 poprawne). Błędne tylko pola gościa do wyświetlania i `forma_g/forma_a`=0 w lidze, przez co LLM nie dostaje linii z formą. To zmienia wejście modelu → kolejka odmrożenia
+- Miejsce: poisson.py:195-199
+- Kod:
+  ```python
+  def _zgodny(s: dict, atak: str, obrona: str) -> dict:
+      return {"atak": s[atak], "obrona": s[obrona], "mecze": s["mecze"],
+              "gole_sr": round(s[atak] * sr_dom, 2),
+              "strac_sr": round(s[obrona] * sr_wyj, 2),
+              "forma_pkt": 0.0}
+  ```
+- Problem: Przy domyślnym `SILA_LIGOWA=1` linia 477 nadpisuje `sg, sa` wynikiem `_baza_ligowa`, przez co `predict_match` zwraca `"forma_g": 0.0, "forma_a": 0.0` (l. 617–618) dla każdego meczu ligowego, gubiąc policzoną wcześniej `forma_pkt`. Ponadto dla gościa (`_zgodny(sa_l, "atak_wyj", "obrona_wyj")`, l. 203) `atak_wyj` jest mnożony przez `sr_dom` zamiast `sr_wyj`, a `obrona_wyj` przez `sr_wyj` zamiast `sr_dom`.
+- Pewność: wysoka
+
+### G-core-1-4 · Wyciek między ligami w `ml_features.py` przez kluczowanie po samej nazwie drużyny i zatruwanie `NaN`
+- Status: ODŁOŻONY — kod potwierdzony, ale `build_features` nie ma wywołań na produkcji (tylko testy); dotyczy eksperymentów ML offline
+- Miejsce: ml_features.py:82-84
+- Kod:
+  ```python
+  pi_home: dict[str, float] = defaultdict(float)
+  pi_away: dict[str, float] = defaultdict(float)
+  elo: dict[str, float] = defaultdict(lambda: _ELO_START)
+  ```
+- Problem: Tabela sezonu `tab` (l. 92) izoluje ligi kluczem `(lg, syr, team)`, ale `pi_home`, `pi_away`, `elo`, `gf`/`ga`/`pts`/`shots`/`sot` i `last_date` są kluczowane wyłącznie nazwą drużyny. Kluby z różnych krajów o tej samej nazwie (np. `Arsenal`, `Liverpool`, `Everton`, `Nacional`, `Rangers`, `Racing`) nadpisują sobie nawzajem ratingi, formę i `rest_days`. Dodatkowo w l. 158–161 pojedynczy brak `hs`/`hst` wrzuca `math.nan` do `deque`, przez co `_mean` (`sum(dq)/len(dq)`) zwraca `NaN` przez kolejnych 5 meczów zamiast uśrednić dostępne wartości.
+- Pewność: wysoka
+
+### G-core-1-5 · Brak sortowania chronologicznego przed `.tail()` i wagami recency
+- Status: ODRZUCONE — dane na produkcji są posortowane: parquet zapisywany po `sort_values("date")` (historical_loader.py:994→1045). Nie sprawdzono kolejności po scaleniu z API-Football; kandydat na alarm w `alarmy_jakosci`
+- Miejsce: form.py:60-61
+- Kod:
+  ```python
+  dom = dane[dane["gospodarz"] == druzyna].tail(okno)
+  wyj = dane[dane["goscie"] == druzyna].tail(okno)
+  ```
+- Problem: `_tabela_ratingow` (l. 60–61), `_oblicz_sile_wazona` (l. 166–179, wagi `_wagi_mecze` 1.5x dla ostatnich 3 wierszy), `poisson.py:434` (`df_mecze[maska].tail(OSTATNIE_N)`) oraz `poisson_bayesian.py:87-94` (`_W_RECENT=3.0` na ostatnich 5 wierszach) nie sortują danych po dacie, mimo że inne funkcje w samym `form.py` (l. 193, 288, 396) jawnie wołają `.sort_values("data")`. Przy nieposortowanej ramce (np. po złączeniu lig/sezonów lub zapytaniu DB bez `ORDER BY`) okna i wagi czasowe cicho biorą losowe/stare mecze jako najnowsze.
+- Pewność: średnia
+
+### G-core-1-6 · Ciche połykanie błędów DB i nietrafiona lista wyjątków w `calibration.py`
+- Status: NAPRAWIONE — PR #132. Skutek odwrotny niż opis: na Postgresie błąd nie dawał cichego 1.0, tylko przerywał krok Kelly'ego (`daily_phases._dodaj_kelly`). Teraz neutralny mnożnik z ostrzeżeniem w logu
+- Miejsce: calibration.py:47-48
+- Kod:
+  ```python
+  except (OSError, ValueError, RuntimeError):  # noqa: BLE001 — DB conn varies (SQLite/PG)
+      return []
+  ```
+- Problem: Ten sam wzorzec powtarza się w `get_stake_multiplier` (l. 92–93) i `calibration_summary` (l. 117–118). Po pierwsze: brak jakiegokolwiek logowania — awaria połączenia cicho degraduje mnożnik stawki do `1.0`. Po drugie: `sqlite3.Error` oraz `psycopg2.Error`/`psycopg.Error` dziedziczą po `Exception`, nie po `(OSError, ValueError, RuntimeError)`, więc realne błędy zapytań/sterownika DB nie zostaną tu przechwycone mimo komentarza.
+- Pewność: wysoka
+
+---
+
+### P-core-1-1 · Jawny parametr `as_of` jako kontrakt anty-lookahead w `predict_match` i `fit_calibrator`
+- Status: ODŁOŻONY — czystsze niż `use_xg=False`, ale produkcja jest dziś poprawna; zmiana kontraktu modelu → po pomiarze
+- Miejsce: poisson.py:382 (oraz probability_calibrator.py:77)
+- Pomysł: Dodać opcjonalny parametr `as_of: date | datetime | None = None` do `predict_match` (wykorzystywany do wyznaczania sezonu Understat i opcjonalnego odcięcia `df_mecze[data < as_of]`) oraz do `fit_calibrator` (górna granica `match_date < as_of` obok `_POCZATEK_CZYSTYCH_DANYCH`). W trybie `as_of is not None` wyłączać lub odcinać globalny cache zależny od `datetime.now()`.
+- Zysk: Usuwa całą klasę cichych przecieków przyszłości w backtestach i walk-forward bez konieczności pamiętania o ręcznym wyłączaniu flag przez każdego callera; łatwe do zmierzenia testem niezmiennika (`predict_match(..., as_of=t)` na pełnej ramce == na ramce przyciętej do `< t`).
+- Koszt/ryzyko: Mały — parametr domyślnie `None` zachowuje 100% kompatybilności wstecznej w produkcji i nie dotyka parametrów zamrożonego modelu.
+
+### P-core-1-2 · Jedna wspólna funkcja macierzy Dixona-Colesa i metryk dla `poisson.py` i `poisson_bayesian.py`
+- Status: ODŁOŻONY — w poisson.py macierz jest już wspólna (`_macierz_wynikow`); duplikacji z poisson_bayesian.py nie zweryfikowano
+- Miejsce: poisson.py:20 (oraz poisson_bayesian.py:54)
+- Pomysł: Wydzielić jedną czystą funkcję budującą macierz Dixona-Colesa (`macierz_dc(lam_h, lam_a, n_goals, rho, smoothing_eps)`) i liczącą wszystkie rynki (`pw, pr, pp, btts, over25`) bezpośrednio z macierzy `M`, używaną zarówno przez `poisson.py`, jak i `poisson_bayesian.py`.
+- Zysk: Eliminuje rozjazd dwóch kopii tej samej matematyki (`btts` z `pmf` zamiast `M`, `MAX_GOLE` vs `MAX_GOLE + 1`, wygładzanie Laplace'a tylko w jednej kopii) i gwarantuje spójność rynków z jedną macierzą. Weryfikowalne testem niezmienników rozkładu.
+- Koszt/ryzyko: Mały — czysty refaktor bez zmiany wag ani hiperparametrów modelu (callerzy mogą zachować dotychczasowe argumenty `n_goals` i `rho`).
+
+---
+
+### Pliki nieprzeczytane (19/27)
+`fatigue.py`, `absencje.py`, `lineup_strength.py`, `importance.py`, `fortress.py`, `national_lambda.py`, `lambda_optimizer.py`, `ensemble_optimizer.py`, `classifier.py`, `calibration_metrics.py`, `confidence.py`, `availability_edge.py`, `goals_value.py`, `standings.py`, `match_analysis.py`, `opis_meczu.py`, `wzorce_historyczne.py`, `pattern_analyzer.py`, `player_db.py`.
+
+## core-3 (2026-12-15)
+
+## core-3 (2026-12-15)
+
+### G-core-3-1 · Połknięty wyjątek źródła czyni `raport["bledy"]` martwym kodem
+- Status: NAPRAWIONE — PR #133
+- Miejsce: kalibracja_rozlicz.py (`kalibracja_rozlicz.py:46-48`, `65-72`)
+- Kod: `except _AWARIE_WPISU as e: log.debug("kalibracja: FlashScore nie dal wyniku (%s vs %s): %s", home, away, e); return None`
+- Problem: `_znajdz_wynik_meczu` łapie dokładnie tę samą krotkę wyjątków `_AWARIE_WPISU`, na którą czeka blok `try/except` w `rozlicz_dziennik` (linie 65–72), i zamienia awarię na `None` z logiem na poziomie `DEBUG`. W efekcie `raport["bledy"] += 1` dla źródła nigdy się nie wykona — padnięty FlashScore (timeout, błąd sieci/parsowania) jest raportowany jako zwykłe `bez_wyniku`, wprost wbrew założeniu modułu.
+- Pewność: wysoka
+
+### G-core-3-2 · `_forma` w `walkforward.py` bierze ostatnie mecze wyjazdowe zamiast ostatnich chronologicznie
+- Status: POTWIERDZONE → ODŁOŻONY: `walkforward.py` to legacy, używany tylko przez dashboard i testy; pipeline produkcyjny korzysta z `wf_harness.py`
+- Miejsce: walkforward.py (`walkforward.py:85-92`, `201`)
+- Kod: `all_pts = pd.concat([h_games["pts"], a_games["pts"]]).dropna().tail(n)`
+- Problem: `pd.concat` dokleja wszystkie mecze wyjazdowe za wszystkimi domowymi bez sortowania po dacie lub indeksie. Wywołanie `.tail(n)` (`n=5`) wybiera więc wyłącznie ostatnie 5 meczów wyjazdowych (jeśli drużyna zagrała ≥5 wyjazdów), ignorując niedawne mecze u siebie. Dodatkowo w linii 201 `hist = df[df["date"] < row["date"]]` tnie nieposortowany wejściowy `df` (sortowane jest tylko `df_wf` w linii 181), więc `.tail(n)` w `_lambda` i `_forma` zależy od kolejności wierszy wejścia.
+- Pewność: wysoka
+
+### G-core-3-3 · `_zapisz_next_final_txt` miesza rok `1900` z bieżącym w `min(czasy)`
+- Status: NAPRAWIONE — PR #133
+- Miejsce: daily_phases.py (`daily_phases.py:1182-1200`)
+- Kod: `t = _dt.strptime(val[:n], fmt) ... if czasy: pierwszy = min(czasy)`
+- Problem: Pętla po polach `("kickoff", "godzina", "datetime", "data", "time", "date")` nie przerywa po pierwszym trafieniu dla danego meczu i parsuje zarówno pełne daty (`%Y-%m-%dT%H:%M:%S` → rok bieżący), jak i gołe godziny (`%H:%M` → `datetime(1900, 1, 1, H, M)`). Ponieważ `1900 < 2026`, `min(czasy)` zawsze wybierze wpis bez daty (nawet jeśli to późniejszy mecz o 20:45), zaniżając lub opóźniając start fazy `final` w `next_final.txt` względem najwcześniejszego meczu z pełną datą ISO.
+- Pewność: wysoka
+
+### G-core-3-4 · Tor API-Football kasuje `lineup_ok` wypełnione wcześniej przez FotMoba
+- Status: NAPRAWIONE — PR #133
+- Miejsce: daily_phases.py (`daily_phases.py:1083-1100`)
+- Kod: `if fixture_id: ... k["lineup_ok"] = (...) else: k["lineup_ok"] = None`
+- Problem: Wbrew deklarowanemu pierwszeństwu FotMoba (linie 999–1001), przy aktywnym kluczu i bramce API-Football gałąź `else: k["lineup_ok"] = None` bezwarunkowo nadpisuje `k["lineup_ok"] = True` ustawione wcześniej w `_wzbogac_team_news` (linia 947). Dotyczy to każdego kandydata spoza dzisiejszej listy AF (w tym wszystkich meczów jutrzejszych z okna 72h, bo AF pyta wyłącznie o `date=dzis` w linii 1042). Analogicznie linia 1110 bezwarunkowo nadpisuje `k["referee_name"]`.
+- Pewność: wysoka
+
+### G-core-3-5 · `policz_przewage` liczy kupony `DRAFT`/`ACTIVE`/`VOID` jako przegrane i miesza rynki w AKO
+- Status: ODRZUCONE — zapytanie zasilające filtruje tylko rozliczone WON/LOST SINGLE, więc DRAFT/ACTIVE/VOID ani AKO tam nie trafiają
+- Miejsce: testy_przewagi.py (`testy_przewagi.py:111-136`, `78-88`)
+- Kod: `n = len(grupa); trafienia = sum(1 for k in grupa if k.get("status") == "WON"); prawdopodobienstwa = [1.0 / float(k["total_odds"]) for k in grupa]`
+- Problem: Funkcja przyjmuje surowe wiersze `coupons` i sama filtruje błędne rekordy, ale nie sprawdza `status in ("WON", "LOST")`. Każdy nierozliczony (`DRAFT`/`ACTIVE`) lub anulowany (`VOID`) kupon trafia do mianownika `n`, sumy `oczekiwane` i `suma_stawek`, a nie trafia do `trafienia`, zaniżając zarówno ROI, jak i `p_surowe`. Ponadto `kupon_z_legs` pobiera wyłącznie pierwszą nogę (`legs[0]["tip"]`), przypisując `total_odds` całego kuponu AKO rynkowi z pierwszej nogi.
+- Pewność: wysoka
+
+### G-core-3-6 · Wyścig TOCTOU przy deduplikacji w `save_prediction`
+- Status: POTWIERDZONE → ODŁOŻONY: na produkcji zapis predykcji robi jeden job naraz (brak współbieżności); `get_stats` ignoruje `odds_verified`, dotyczy tylko raportów backtestu
+- Miejsce: backtest.py (`backtest.py:106-131`)
+- Kod: `istnieje = conn.execute("SELECT id FROM predictions WHERE team_home = ? AND team_away = ? AND match_date = ? AND ai_tip = ? LIMIT 1", ...).fetchone(); if istnieje: return istnieje["id"], False; row = conn.execute("INSERT INTO predictions ... RETURNING id", ...)`
+- Problem: Deduplikacja jest zrealizowana jako osobny `SELECT` i `INSERT` bez atomowego `UNIQUE` / `ON CONFLICT DO NOTHING`. Przy równoległym uruchomieniu (np. retry Cloud Run Job lub współbieżnym wywołaniu API/joba) oba procesy przejdą sprawdzenie i wstawią duplikat, zawyżając liczebności i psując `get_stats`. Dodatkowo `get_stats` (linie 257–265) nie filtruje po `odds_verified = 1`, przez co odrzucone nogi (które wg `oznacz_zweryfikowane` w linii 454 mają wypadać z raportów ROI) nadal wchodzą do `roi_pct`.
+- Pewność: wysoka
+
+---
+
+### P-core-3-1 · Atomowa promocja kuponu i idempotentne obciążanie bankrolla w `daily_io.py`
+- Status: ODRZUCONY — błędna przesłanka: faza draft już woła `process_bet`, promocja DRAFT→ACTIVE tylko zmienia status (obciążenie jest raz)
+- Miejsce: daily_io.py (`daily_io.py:75-116`)
+- Pomysł: Przenieść wywołanie `process_bet` poza fazę `DRAFT` (obciążać bankroll dopiero przy przejściu w `ACTIVE`) albo nadać `process_bet` klucz idempotencji po `coupon_id` i wykonywać `save_coupon` + `update_coupon_status` + `process_bet` w jednej transakcji. Obecnie wyjątek w `promote_to_active` (linia 88) wpada w fallback tworzący nowy kupon i wołający `process_bet` po raz drugi, podczas gdy stary `DRAFT` już wcześniej obciążył bankroll.
+- Zysk: Eliminacja podwójnego obciążania bankrolla i osieroconych kuponów w stanie pośrednim; łatwe do zmierzenia testem z wstrzykniętym wyjątkiem w `promote_to_active` / `process_bet`.
+- Koszt/ryzyko: Mały — wymaga przekazania wspólnego połączenia DB lub unikalnego `coupon_id` w tabeli bankrolla.
+
+### P-core-3-2 · Wygaszenie dublującego się `walkforward.py` na rzecz `wf_harness.py`
+- Status: ODŁOŻONY — sensowne, ale wymaga przepięcia dashboardu i testów; osobne zadanie
+- Miejsce: walkforward.py (`walkforward.py:1-324`)
+- Pomysł: Usunąć (lub oznaczyć jako przestarzały wrapper) stary moduł `walkforward.py`, zostawiając `wf_harness.py` jako jedyny silnik walk-forward. Oba eksportują `run_walkforward`, ale `walkforward.py` ma własny, rozjechany z produkcją model Poissona (ogon >6 goli wrzucony w `pp` w linii 104) oraz zepsutą `_forma` (G-core-3-2).
+- Zysk: Jedno źródło prawdy dla pomiarów historycznych i zero ryzyka, że skrypt lub operator uruchomi błędny backtester; mierzalne brakiem importów `footstats.core.walkforward` w kodzie.
+- Koszt/ryzyko: Mały — wymaga jedynie sprawdzenia i przepięcia ewentualnych wywołań CLI w `scripts/`.
+
+---
+
+**Pliki przeczytane (8):** `backtest.py`, `walkforward.py`, `wf_harness.py`, `bledy_pomiaru.py`, `testy_przewagi.py`, `kalibracja_rozlicz.py`, `daily_phases.py`, `daily_io.py`.
+
+**Pominięty na prośbę:** `response_cache.py` (przejrzany w module `api`).
+
+**Pliki nieprzeczytane (16):** `daily_filters.py`, `cloud_draft.py`, `draft_health.py`, `wf_db.py`, `kalibracja_log.py`, `alarmy_jakosci.py`, `apisports_gate.py`, `circuit_breaker.py`, `checkpoint.py`, `async_utils.py`, `czas_meczu.py`, `data.py`, `processing.py`, `queue_analysis.py`, `exceptions.py`, `logging_config.py`.
+
+## ai (2026-12-15)
+
+Przeczytane pliki (8/11): `analyzer.py`, `analyzer_helpers.py`, `client.py`, `prompts.py`, `rag.py`, `rag_embeddings.py`, `post_match_analyzer.py`, `trainer.py`.
+Pliki nieprzeczytane (3/11): `__init__.py` (pusty), `scoring.py`, `output.py`.
+
+### G-ai-1 · Dekorator `@retry` wisi na `parametry_modelu()` zamiast na `_groq_call_impl()`
+- Status: NAPRAWIONE — PR #135 (wpływ łagodniejszy: SDK Groqa sam robi 2 retry)
+- Miejsce: `src/footstats/ai/client.py:126-154`
+- Kod:
+  ```python
+  @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=8))
+  def parametry_modelu() -> dict:
+  ...
+  def _groq_call_impl(klucz: str, prompt: str, max_tokens: int) -> str:
+  ```
+- Problem: `@retry` udekorował czystą funkcję słownikową `parametry_modelu()`, która nie wykonuje żadnego I/O i nigdy nie rzuca wyjątków, natomiast właściwe wywołanie sieciowe `_groq_call_impl()` nie ma retry (wbrew własnemu docstringowi w `:154` i logowi `"Groq błąd po 3 retry"` w `:379`). W efekcie każde chwilowe 429/5xx/timeout w `_groq()` odpada w pierwszej próbie, otwiera `groq_circuit` i spada na Ollamę (niedostępną w Cloud Run).
+- Pewność: wysoka
+
+### G-ai-2 · `oceń_kupon()` i `ai_sprawdz_kupon()` nie przekazują `schemat=None` do `_zapytaj_typera`, łamiąc parsowanie `SCORE:`
+- Status: POTWIERDZONE → DECYZJA WŁAŚCICIELA: naprawa (`schemat=None`) włączy realne weta kuponów w fazie final (`daily_agent.py:1309-1321`) — zmiana zachowania; najpierw sprawdzić w logach, czy scout zwraca `SCORE:`
+- Miejsce: `src/footstats/ai/analyzer.py:1023, 1051` (oraz `:181-206`)
+- Kod:
+  ```python
+  return _zapytaj_typera(prompt, max_tokens=800)
+  ...
+  reasoning = _zapytaj_typera(prompt, max_tokens=600)
+  ```
+- Problem: Pominięcie `schemat` aktywuje domyślny `_BEZ_SCHEMATU`, czyli wstrzyknięcie `SCHEMAT_POJEDYNCZY_TYP` (`"JSON SCHEMA (OBOWIĄZKOWY - Zwróć wyłącznie JSON)"`) do promptu systemowego. Zgodnie z opisem w `:193-197` model `gpt-oss-120b` ściśle trzyma się schematu systemowego, więc zamiast tekstowej oceny kuponu (`build_kupon_prompt`) lub formatu kończącego się `SCORE: <0-100>` (`build_scout_prompt`) oddaje JSON pojedynczego typu. W `oceń_kupon()` brak linii `SCORE:` zawsze kończy się fallbackiem `score = _SCOUT_VETO_THRESHOLD` (50), więc filtr scout nigdy nie zawetuje kuponu (`score < 50`).
+- Pewność: wysoka
+
+### G-ai-3 · Guard C2 (`_nadpisz_tip_modelem`) emituje wyłączone `BTTS NO`, nie aktualizuje `kurs` i przepuszcza część surowych tipów LLM
+- Status: CZĘŚCIOWO: (1) POTWIERDZONE, łagodniej — `daily_agent.py:443-445` i tak usuwa nogę `BTTS NO` przy `BTTS_TWO_WAY=0` → kolejka odmrożenia; (2) ODRZUCONE — `_weryfikuj_noge` nadpisuje `kurs` realnym kursem finalnego typu; (3) ODRZUCONE — `quick_picks` zwraca płaskie `pw/pr/pp/bt/o25` (`core/quick_picks.py:398`); (4) luka projektowa (guard DC/innych linii O/U) → kolejka odmrożenia
+- Miejsce: `src/footstats/ai/analyzer_helpers.py:216, 247-248, 685-698`
+- Kod:
+  ```python
+  if t in _BTTS_YES:
+      return ("BTTS NO", True) if (bt is not None and bt < prog_2way) else (tip, False)
+  # :685-697
+  nowy, override = koryguj_tip_wg_modelu(typ, w.get("pw"), w.get("pr"), w.get("pp"), ...)
+  if override:
+      z["typ"] = nowy
+  ```
+- Problem: Cztery luki w guardzie C2: (1) `koryguj_tip_ou_btts` przy `bt < 45%` bezwarunkowo podmienia `"BTTS"` na `"BTTS NO"`, ignorując `config.BTTS_TWO_WAY=False` (`config.py:216`); (2) po podmianie `z["typ"]` nie aktualizuje `z["kurs"]` (ani `ev_netto`), więc do `_deduplikuj_kupony`/`_wymusz_40pct` i `_auto_zapisz_backtest` trafia nowy rynek z kursem odrzuconego typu; (3) `_nadpisz_tip_modelem` czyta tylko płaskie `w.get("pw"/"pr"/"pp"/"o25"/"bt")` bez fallbacku na `w["pred"]` (format `POISSON`/`weekly_picks`), przez co na takich wejściach oba guardy są no-opem; (4) `koryguj_tip_wg_modelu` sprawdza `tip not in ("1", "X", "2")` bez `.strip().upper()`, a rynki podwójnej szansy (`1X`/`X2`/`12`) oraz linie O/U inne niż 2.5 nie mają żadnego guardu i przechodzą jako surowy typ LLM.
+- Pewność: wysoka
+
+### G-ai-4 · `message.content == None` przy `finish_reason == "length"` na modelu reasoning wywala `ai_analiza_pewniaczki` przed fallbackiem A1
+- Status: NAPRAWIONE — PR #135
+- Miejsce: `src/footstats/ai/analyzer.py:138, 149, 244-246, 956`
+- Kod:
+  ```python
+  result = resp.choices[0].message.content
+  if resp.choices[0].finish_reason == "length":
+      result = _kontynuuj_uciety_json(client, messages, result)
+  ```
+- Problem: Gdy model reasoning (`openai/gpt-oss-120b`) wyczerpie `max_tokens` w fazie rozumowania, API zwraca `finish_reason="length"` z `message.content = None`. W `_kontynuuj_uciety_json` linia `:138` (`szacuj_tokeny(None)`) rzuca `TypeError`, blok `except` zwraca `partial` (`None`), a `_wyciagnij_json(None)` (`:956` → `re.search(..., None)`) rzuca nieobsłużony `TypeError`, przerywając `ai_analiza_pewniaczki` zanim wykona się ścieżka awaryjna A1 (`_dopisz_typy_z_modelu`). Podobnie `resp2.choices[0].message.content` będące `None` w `:149` rzuca `TypeError` przy konkatenacji `partial + None`.
+- Pewność: wysoka
+
+### G-ai-5 · `post_match_analyzer.analizuj_porazki()` nie łapie `RuntimeError` z `zapytaj_ai()`
+- Status: NAPRAWIONE — PR #135 (przebieg nie padał — `daily_agent.py:1025` łapie RuntimeError — ale pętla urywała się na pierwszej awarii)
+- Miejsce: `src/footstats/ai/post_match_analyzer.py:203-223` (por. `src/footstats/ai/client.py:453`)
+- Kod:
+  ```python
+  try:
+      reason = zapytaj_ai(prompt, max_tokens=300)
+  ...
+  except (ValueError, KeyError, TypeError, OSError) as e:
+      log.error("Błąd analizy ID=%s: %s", p["id"], e)
+      stats["errors"] += 1
+  ```
+- Problem: `zapytaj_ai()` przy niepowodzeniu Groqa i braku Ollamy (zawsze w Cloud Run) rzuca `RuntimeError` (`client.py:453`). Blok `except` w `:220` łapie tylko `(ValueError, KeyError, TypeError, OSError)`, więc pojedyncze 429/413 w połowie pętli przerywa cały przebieg nieobsłużonym `RuntimeError` zamiast zliczyć błąd w `stats["errors"]` i przejść dalej (analogicznie nie są łapane błędy sterownika DB z `_zapisz_feedback`).
+- Pewność: wysoka
+
+### G-ai-6 · Trzy kopie dopasowania meczu w `analyzer_helpers.py` używają `g in ms or a in ms` (kolizje drużyn)
+- Status: NAPRAWIONE — PR #135 (+ krok 3: jedna nazwa tylko gdy jednoznaczna, bo LLM skraca nazwy)
+- Miejsce: `src/footstats/ai/analyzer_helpers.py:326-335, 635-642, 669-676`
+- Kod:
+  ```python
+  for w in wyniki:
+      g = (w.get("gospodarz") or "").lower()
+      a = (w.get("goscie") or "").lower()
+      if (g and g in ms) or (a and a in ms):
+          return w
+  ```
+- Problem: Wszystkie trzy helpery (`_znajdz_mecz`, `_pred_dla`, `_w_dla`) zamiast dopasowywać obie strony meczu (jak `utils/normalize.py` + `team_similarity` w reszcie projektu), zwracają pierwszy element z `wyniki`, dla którego *którakolwiek* z nazw jest podciągiem `mecz_str`. Przy krótkich lub wspólnych nazwach (`Inter` vs `Inter Miami`, `Roma` w `Romania`, `Nice` w `Venice`) funkcja zwraca inny mecz, przez co `_nadpisz_tip_modelem`, `_nadpisz_pewnosc_modelem` i `_auto_zapisz_backtest` przypisują nodze cudze prawdopodobieństwa, `match_date`, `liga` i `factors`.
+- Pewność: wysoka
+
+---
+
+### P-ai-1 · Jedna wspólna warstwa wywołań Groqa w `client.py` (retry, circuit breaker, TPM, bezpieczne `content`)
+- Status: ODŁOŻONY — sensowne (3 miejsca tworzą klienta Groq), średni koszt: przeróbka monkeypatchy w testach
+- Miejsce: `src/footstats/ai/client.py:153-179, 340-380` (oraz `analyzer.py:124-275`, `trainer.py:119-185`)
+- Pomysł: Zastąpić trzy niezależne wywołania SDK/HTTP (`_groq_call_impl`, `_zapytaj_typera` + `_kontynuuj_uciety_json`, `ask_groq_trainer`) jedną funkcją w `client.py` przyjmującą `system_prompt`, `temperature` i opcjonalne `continue_on_length`, obejmującą poprawiony `@retry`, `groq_circuit`, pilnowanie budżetu TPM oraz `content or ""`.
+- Zysk: Zamyka rozjazd polityk (dziś `_zapytaj_typera` omija `groq_circuit` i `@retry`, a `trainer.py` nie ma budżetu TPM) i eliminuje klasę błędów z `G-ai-1` i `G-ai-4`; mierzalne redukcją miejsc tworzących klienta `Groq(...)` z 3 do 1 i testem circuit breakera dla typera.
+- Koszt/ryzyko: średni — wymaga dostosowania monkeypatchy w testach `analyzer.py` i `trainer.py`, bez zmian w promptach i formacie wyjścia.
+
+### P-ai-2 · Jeden helper dopasowania meczu i aktualizacja `kurs` przy nadpisaniu tipu C2
+- Status: CZĘŚCIOWO PRZYJĘTY — PR #135 (jeden helper dopasowania); część o `kurs` zbędna (patrz G-ai-3 pkt 2)
+- Miejsce: `src/footstats/ai/analyzer_helpers.py:326-335, 635-698`
+- Pomysł: Skonsolidować `_znajdz_mecz`, `_pred_dla` i `_w_dla` w jeden helper oparty o `normalize_team_name` i dopasowanie pary `(gospodarz, goscie)` (z `team_similarity` jako fallback), a w `_nadpisz_tip_modelem` czytać prawdopodobieństwa także z `w["pred"]`, respektować `BTTS_TWO_WAY` i po zmianie `z["typ"]` od razu aktualizować `z["kurs"]` z `w["odds"]` (przez `TYP_DO_ODDS_KEY`).
+- Zysk: Jednocześnie usuwa `G-ai-3` i `G-ai-6` oraz utrzymuje spójność `typ` ↔ `kurs` ↔ `pewnosc_pct` przed zapisem do `predictions` i przeliczeniem `kurs_laczny`; mierzalne testem niezmiennika po override.
+- Koszt/ryzyko: mały — lokalna refaktoryzacja w `analyzer_helpers.py`, bez zmiany kontraktu zewnętrznego.
+
+### P-ai-3 · Wyszukiwanie lekcji RAG po drużynach z całej tabeli `ai_feedback` (lub TF-IDF) zamiast wyłączonego `sentence-transformers`
+- Status: ODŁOŻONY — zmienia kontekst LLM, więc wymaga pomiaru wg procedury odmrożenia
+- Miejsce: `src/footstats/ai/rag.py:202-278`, `src/footstats/ai/analyzer.py:277-313, 899-914, 946-950`
+- Pomysł: Zamiast próbować ładować wyłączone na produkcji `sentence-transformers` w każdym przebiegu i przy każdym `_zapisz_feedback`, a także szukać podobnych meczów wyłącznie dla `wyniki[0]` w ostatnich 5 wpisach (`_pobierz_podobne_mecze`), wyszukiwać lekcje bezpośrednio po `team_home`/`team_away`/lidze w `ai_feedback JOIN predictions` (albo lekkim TF-IDF z już zainstalowanego `scikit-learn` z nazwami drużyn w `query_context`).
+- Zysk: Pętla feedbacku realnie trafia w lekcje dotyczące analizowanych drużyn ze wszystkich ~156+ wpisów zamiast zawsze spadać na 3 ostatnie chronologiczne i dublować je dla `wyniki[0]`; mierzalne udziałem trafień per-drużyna/liga w logach oraz brakiem ostrzeżeń `[RAG] Auto-embed nieudany`.
+- Koszt/ryzyko: mały — brak nowych zależności w obrazie i brak wpływu na zamrożony model Poissona.
+
+## scrapers-1 (2026-12-16)
+
+- G-scrapers-1-1 statystyki dla każdego meczu FT przed dopasowaniem — NAPRAWIONE — PR #136
+- G-scrapers-1-2 AET/PEN rozliczane golami ze 120 min (4 miejsca, w tym `evening_agent._wynik_z_fixture`) — NAPRAWIONE — PR #136
+- G-scrapers-1-3 `kursy_zamkniecia` w API — ODRZUCONE — używane tylko przez `evening_agent:322` i `clv_zalegle:99`
+- G-scrapers-1-4 `closing_odds._pasuje` prefiksem gubi skróty CSV — NAPRAWIONE — PR #136
+- G-scrapers-1-5 FlashScore `"fin"` podciągiem / regex bez `$` — NAPRAWIONE — PR #136 (OSError cache — ryzyko małe, bez zmian)
+- G-scrapers-1-6 `update_active_coupons` — NAPRAWIONE (usunięty martwy kod) — PR #136
+- G-scrapers-1-7 cache ESPN 6h z meczami w toku — NAPRAWIONE — PR #136
+- P-1-1 rozliczanie 90 min — PRZYJĘTY — PR #136; P-1-2 aliasy CLV — PRZYJĘTY (bez TTL) — PR #136; P-1-3 usunięcie martwego kodu — PRZYJĘTY — PR #136
+
+## model — przegląd modelu predykcyjnego (2026-12-16)
+
+Gemini: przegląd całości (luki + propozycja 2–3 metod uśrednionych + plan pomiaru). Weryfikacja: Sonnet, tylko odczyt, origin/main.
+Wszystkie punkty poza G-model-4 to **zmiany modelu** → wymagają decyzji użytkownika i procedury z
+`docs/superpowers/specs/2026-10-22-odmrozenie-modelu-design.md` (jedna zmiana / 1–2 tyg., reguła akceptacji przed pomiarem, revert).
+
+### G-model-1 — ensemble w prod miesza Poissona z Bzzoiro-ML, nie z kursami
+- Status: POTWIERDZONE — `quick_picks.py:~346-349` buduje `_p_bzz` z `_bzz_parse_prob(pred_ml)`; kursy (`ev.get("odds")`) nie wchodzą do `ensemble_probs`.
+  Waga `ENSEMBLE_MARKET_WEIGHT=0.70` (w `core/ensemble.py`, nie `config.py`) została zmierzona w walk-forward na **odmarżonych kursach**
+  (`core/wf_harness.py:117` `devig_1x2`), a wdrożona na Bzzoiro-ML. Parytet offline/live niezmierzony. Do tego prod miesza też bt/o25 z Bzzoiro,
+  a harness tylko 1X2. **Najważniejsze znalezisko przeglądu.** Decyzja użytkownika: albo podmienić ramię na devig kursów (zgodnie z pomiarem),
+  albo zmierzyć Bzzoiro osobno.
+
+### G-model-2 — `form._tabela_ratingow`: równa średnia 30 meczów, bez decay i shrinkage
+- Status: POTWIERDZONE — `form.py:43-70`; `_opponent_adjust` (`form.py:228`) wyłączony (`SCHEDULE_ADJUSTED_RATINGS=0`) i nie w `_baza_ligowa`. Zmiana modelu → kolejka odmrożenia.
+
+### G-model-3 — `poisson_bayesian`: brak filtra ligi/okna, macierz ucięta, DC tylko 1X2
+- Status: POTWIERDZONE — `config.py:120` `W_BAYESIAN=0.49`; docstring sam to przyznaje; `blend_dixon_coles` zmienia tylko pw/pr/pp → 1X2 rozjeżdża się z O/U/BTTS. Każda poprawka = osobna zmiana modelu.
+
+### G-model-4 — prefetch xG w `quick_picks` czyta złe klucze → no-op
+- Status: POTWIERDZONE — `quick_picks.py:~147-150` czyta `gospodarz/goscie`, a `scrapers/bzzoiro.py:207-208` daje `gosp/gosc`; `_top5_teams` pusty.
+  Formalnie bugfix, ALE naprawa de facto włącza niezwalidowany blend xG 20% (`poisson.py:540-562`, `wf_harness` ma `use_xg=False`).
+  Nie naprawiam bez decyzji: albo poprawić klucze razem z pomiarem, albo usunąć martwy prefetch.
+
+### G-model-5 — `lambda_optimizer` globalny, bez fortress/h2h; over25 normalizowane inaczej niż `prob_linii_goli`
+- Status: CZĘŚCIOWO — optymalizator już używa `predict_match` (rozjazd ścieżki częściowo naprawiony); brak fortress/h2h i per-liga potwierdzone;
+  `poisson.py:593` vs `:90-104` potwierdzone (stan_uczenia pilnuje ≤0,5 pp). Zmiana modelu.
+
+### G-model-6 — ClubElo tylko w podglądzie
+- Status: CZĘŚCIOWO — `cloud_draft.py:163-189` dopisuje `elo`/`elo_zgoda` jako sygnał informacyjny (świadomie poza selekcją), nie tylko w dry_run. Dodanie do ensemble = zmiana modelu.
+
+### P-model-1 — trzy źródła (Poisson/DC + Elo + devig rynku), log opinion pool, wagi przez stacking walk-forward
+- Status: ODŁOŻONY — sensowny kierunek, ale Gemini sam ocenia, że nie pobije czystego rynku (zgodne z pomiarem n=15460).
+  Pierwszy krok wynika z G-model-1: zanim dodamy trzecie źródło, ramię „rynek” musi być rynkiem. Decyzja użytkownika.
+
+### P-model-2 — plan pomiaru: NLL główna + RPS/Brier, holdout od 2024-01-01, ΔNLL ≥ 0,0010 przy |z| ≥ 2,64, bez regresji z < −2, >60% lig na plus
+- Status: PRZYJĘTY — jako szablon reguły akceptacji dla kolejnych zmian z kolejki odmrożenia (zgodny ze specem 2026-10-22, próg Šidáka).
+
+### P-model-3 — pierwszy krok: time-decay + shrinkage w `_tabela_ratingow` (+ klucze xG jako krok 0)
+- Status: ODŁOŻONY — kolejność do decyzji użytkownika; moja rekomendacja: najpierw G-model-1 (największa luka, mierzalna od razu na istniejącym harnessie).
+
+**Aktualizacja G-model-1 (audyt analityka 16.12):** ramię „Bzzoiro-ML” = kursy bez marży (zgodność 0,09 pp 1X2, 0,81 pp O2.5 na 59 meczach) → prod już miesza z rynkiem; parytet z pomiarem w praktyce jest. Walk-forward od nowa (n=34 573, holdout ≥2024): NLL maleje monotonicznie do w_rynek=1,0 we wszystkich 39 ligach; 0,85 vs 0,70: ΔNLL −0,00209 (1X2, z≈−12), −0,00106 (O/U, z≈−5,6). Zmiana wagi = decyzja użytkownika (filtr EV liczony wobec tych samych kursów → mniej typów value).
+
+## model-2 — nowe luki Gemini (2026-12-16)
+
+- G-model2-1 BTTS z marginałów pomija DC P(0,0) (~+0,5 pp) — POTWIERDZONE (mechanizm inny niż opis) — zmiana wartości → pomiar NLL BTTS
+- G-model2-2 surowe nazwy Bzzoiro do fortress/h2h/fatigue/classifier — POTWIERDZONE — zmienia λ → pomiar
+- G-model2-3 `w["pred"]` nie synchronizowane po korektach — NAPRAWIONE (sync) — PR #137; liczenie po kontuzjach (fit λ do ensemble) — zmiana modelu, kolejka
+- G-model2-4 dopasowanie meczu OR — NAPRAWIONE — PR #135
+- G-model2-5 `model_calibration.json` w prod, poza walk-forward — CZĘŚCIOWO — parytet do zmierzenia (wf use_calibration on/off)
+- G-model2-6 prefetch xG po Poissonie — NAPRAWIONE (usunięte, use_xg=False) — PR #137
+- G-model2-7 `P_MAP` podciągiem — NAPRAWIONE — PR #137
+- G-model2-8 `roznica_modeli` jednostki → +10 pkt zawsze w decision_score — POTWIERDZONE — naprawa zaostrza bramkę kuponu → reguła akceptacji przed zmianą
+- G-model2-9 strefy czasowe fallbacku — NAPRAWIONE — PR #137
+- G-model2-10 martwy arbitraż BetExplorer — NAPRAWIONE (usunięty) — PR #137
+- Audyt analityka (D1/D3/D5): zmyślone domyślne prawdopodobieństwa w kreatorze, AF Ekstraklasa 50/50/50, Bzzoiro brak→0 — NAPRAWIONE — PR #138
+- Uwagi Gemini do procedury (holdout 2024 dobór / 2025+ test, bootstrap po tygodniach, NLL per rynek) — PRZYJĘTE

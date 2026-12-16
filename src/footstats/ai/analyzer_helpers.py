@@ -307,6 +307,57 @@ def zbuduj_typy_z_modelu(wyniki: list, limit: int = LIMIT_TYPOW_Z_MODELU) -> lis
     return legi
 
 
+_ROZDZIELACZ_MECZU = re.compile(r"\s+(?:vs\.?|-|\u2013|\u2014)\s+", re.IGNORECASE)
+
+
+def _dopasuj_mecz(mecz_str: str, wyniki: list) -> dict:
+    """Dopasowuje opis meczu z odpowiedzi modelu do wpisu w `wyniki`.
+
+    Wymaga OBU druzyn (gospodarz ORAZ goscie). Dawne dopasowanie `g in ms or a in ms`
+    zwracalo pierwszy trafiony, wiec "Inter" lapal "Internacional vs Gremio",
+    a "Union Berlin" mylil sie z "Union SG".
+
+    Kolejnosc: (1) rowna para znormalizowanych nazw; (2) obie nazwy jako
+    podciagi opisu — przy wielu kandydatach wygrywa najdluzsza suma nazw.
+    Brak dopasowania → {}.
+    """
+    from footstats.utils.normalize import normalize_team_name
+
+    ms = (mecz_str or "").strip().lower()
+    if not ms:
+        return {}
+
+    czesci = _ROZDZIELACZ_MECZU.split(ms, maxsplit=1)
+    if len(czesci) == 2:
+        mh, ma = normalize_team_name(czesci[0]), normalize_team_name(czesci[1])
+        for w in wyniki:
+            g = (w.get("gospodarz") or "").strip()
+            a = (w.get("goscie") or "").strip()
+            if g and a and normalize_team_name(g) == mh and normalize_team_name(a) == ma:
+                return w
+
+    najlepszy: dict = {}
+    najdluzsza = 0
+    for w in wyniki:
+        g = (w.get("gospodarz") or "").strip().lower()
+        a = (w.get("goscie") or "").strip().lower()
+        if g and a and g in ms and a in ms and len(g) + len(a) > najdluzsza:
+            najlepszy, najdluzsza = w, len(g) + len(a)
+    if najlepszy:
+        return najlepszy
+
+    # (3) LLM bywa, ze skraca jedna nazwe ("Man Utd") — wtedy wystarczy jedna
+    # druzyna, ale TYLKO gdy pasuje do dokladnie jednego meczu (inaczej kolizja).
+    kandydaci = [
+        w for w in wyniki
+        if any(n and n in ms for n in (
+            (w.get("gospodarz") or "").strip().lower(),
+            (w.get("goscie") or "").strip().lower(),
+        ))
+    ]
+    return kandydaci[0] if len(kandydaci) == 1 else {}
+
+
 def _auto_zapisz_backtest(dane: dict, wyniki: list) -> None:
     """
     Zapisuje typy AI (top3 + kupony) do bazy backtest po każdej analizie.
@@ -324,15 +375,7 @@ def _auto_zapisz_backtest(dane: dict, wyniki: list) -> None:
     today = datetime.now().strftime("%Y-%m-%d")
 
     def _znajdz_mecz(mecz_str: str) -> dict:
-        ms = mecz_str.lower()
-        for w in wyniki:
-            g = w.get("gospodarz", "").lower()
-            a = w.get("goscie", "").lower()
-            if g and g in ms:
-                return w
-            if a and a in ms:
-                return w
-        return {}
+        return _dopasuj_mecz(mecz_str, wyniki)
 
     _TYP_NORM = {"Over": "Over 2.5", "Under": "Under 2.5",
                  "OVER": "Over 2.5", "UNDER": "Under 2.5"}
@@ -571,6 +614,7 @@ def _wyciagnij_json(tekst: str, szew: int | None = None) -> dict:
     bramki i zapis do `predictions` — a job i tak konczy sie exit=0. Dlatego
     najpierw probujemy naprawy, a nieodwracalna porazke logujemy jako ERROR.
     """
+    tekst = tekst or ""  # content=None od modelu (ucieta odpowiedz) → pusty tekst
     match = re.search(r"\{[\s\S]*\}", tekst)
     if match:
         try:
@@ -633,13 +677,7 @@ def _nadpisz_pewnosc_modelem(dane: dict, wyniki: list) -> None:
     fallback). In-place na dane (top3 + kupon_a..d).
     """
     def _pred_dla(mecz_str: str) -> dict:
-        ms = (mecz_str or "").lower()
-        for w in wyniki:
-            g = (w.get("gospodarz") or "").lower()
-            a = (w.get("goscie") or "").lower()
-            if (g and g in ms) or (a and a in ms):
-                return w.get("pred") or {}
-        return {}
+        return _dopasuj_mecz(mecz_str, wyniki).get("pred") or {}
 
     def _enrich(legs: list) -> None:
         for z in legs:
@@ -667,13 +705,7 @@ def _nadpisz_tip_modelem(dane: dict, wyniki: list) -> None:
     backtest (_auto_zapisz_backtest) bierze ten sam tip → zgodność shadow↔live.
     """
     def _w_dla(mecz_str: str) -> dict:
-        ms = (mecz_str or "").lower()
-        for w in wyniki:
-            g = (w.get("gospodarz") or "").lower()
-            a = (w.get("goscie") or "").lower()
-            if (g and g in ms) or (a and a in ms):
-                return w
-        return {}
+        return _dopasuj_mecz(mecz_str, wyniki)
 
     from footstats.config import GROQ_TIP_OVERRIDE_THRESHOLD, GROQ_TIP_OVERRIDE_2WAY
 

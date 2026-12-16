@@ -63,6 +63,8 @@ def _zapisz_kupon_do_db(
                 # niespójność, nie sam brak pola, kazała `user_stats` pominąć
                 # grupowanie `per_league`.
                 "liga":           k.get("liga", ""),
+                # Dzień meczu: rozliczenie szuka wyniku nogi w jej własnym dniu.
+                **({"match_date": dzien} if (dzien := k.get("data") or k.get("match_date")) else {}),
             })
 
         from datetime import datetime as _dt

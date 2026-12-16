@@ -10,13 +10,13 @@ Użycie:
     python -m footstats.scrapers.results_updater --dni 3  # cofnij się 3 dni
 """
 
-import json
 import os
 import time
 import logging
 from datetime import date, datetime, timedelta
 from dotenv import load_dotenv
 
+from footstats.utils.betting import gole_90min_z_fixture
 from footstats.utils.normalize import _norm_ascii, team_similarity
 
 import requests
@@ -247,11 +247,11 @@ def _fixture_to_result(fixture: dict, api_key: str = None) -> tuple[str, str, st
     status = fixture.get("fixture", {}).get("status", {}).get("short", "")
     if status not in ("FT", "AET", "PEN"):
         return None
-    goals  = fixture.get("goals", {})
-    home_g = goals.get("home")
-    away_g = goals.get("away")
-    if home_g is None or away_g is None:
+    # AET/PEN: `goals` to wynik po dogrywce — rozliczamy 90 minutami (score.fulltime).
+    gole = gole_90min_z_fixture(fixture)
+    if gole is None:
         return None
+    home_g, away_g = gole
     teams  = fixture.get("teams", {})
     home   = teams.get("home", {}).get("name", "")
     away   = teams.get("away", {}).get("name", "")
@@ -392,13 +392,15 @@ def _znajdz_wynik(
     # a brak kandydatow nadal daje None. Zmienia sie wylacznie rozstrzyganie
     # remisu miedzy kilkoma dopasowaniami — pilnuje tego
     # `test_ponizej_progu_dalej_nie_dopasowuje`.
-    najlepszy: tuple[float, str, dict] | None = None
+    najlepszy: tuple[float, dict] | None = None
 
     for fix in fixtures:
-        parsed = _fixture_to_result(fix, api_key)
+        # Bez api_key: dopasowanie po nazwach nie moze kosztowac requestow HTTP
+        # (statystyki to 2 zapytania na mecz) — pobieramy je dopiero dla zwyciezcy.
+        parsed = _fixture_to_result(fix)
         if parsed is None:
             continue
-        fh, fa, wynik, stats = parsed
+        fh, fa, _wynik, _stats = parsed
         sim_h = _similar(ph, fh)
         sim_a = _similar(pa, fa)
         if sim_h < min_similarity or sim_a < min_similarity:
@@ -407,11 +409,14 @@ def _znajdz_wynik(
         # jak jego gorszy koniec.
         ocena = min(sim_h, sim_a)
         if najlepszy is None or ocena > najlepszy[0]:
-            najlepszy = (ocena, wynik, stats)
+            najlepszy = (ocena, fix)
 
     if najlepszy is None:
         return None
-    return najlepszy[1], najlepszy[2]
+    pelny = _fixture_to_result(najlepszy[1], api_key)
+    if pelny is None:
+        return None
+    return pelny[2], pelny[3]
 
 
 # Ile razy wracamy do jednego meczu, zanim uznamy go za nieodzyskiwalny.
@@ -649,189 +654,6 @@ def update_pending(
     return stats
 
 
-def update_active_coupons(
-    days_back: int = 3,
-    dry_run: bool = False,
-    verbose: bool = True,
-) -> dict:
-    """
-    Zamyka ACTIVE kupony w tabeli coupons po zakończeniu meczów.
-
-    Dla każdego kuponu:
-      - pobiera wynik każdego leg'a z API-Football
-      - ocenia tip (WIN/LOSE) używając tej samej logiki co backtest.py
-      - jeśli WSZYSTKIE nogi ocenione → ustawia WIN lub LOSE
-      - aktualizuje bankroll_state i bankroll_history przy WIN
-    """
-    api_key = _get_api_key()
-    if not api_key:
-        print("[CouponUpdater] Brak APISPORTS_KEY — pomijam aktualizację kuponów.")
-        return {"closed": 0, "partial": 0, "errors": 0}
-
-    from footstats.core.backtest import _connect, init_db
-    from footstats.utils.betting import oblicz_tip_correct
-    init_db()
-
-    today = datetime.now().date()
-    cutoff = today - timedelta(days=days_back)
-
-    with _connect() as conn:
-        rows = conn.execute(
-            """SELECT id, legs_json, total_odds, stake_pln, match_date_first
-               FROM coupons
-               WHERE status = 'ACTIVE'
-               AND match_date_first < ?
-               AND (kupon_type IS NULL OR kupon_type <> 'manual')""",
-            (today.isoformat(),)
-        ).fetchall()
-
-    if not rows:
-        if verbose:
-            print("[CouponUpdater] Brak aktywnych kuponów do rozliczenia.")
-        return {"closed": 0, "partial": 0, "errors": 0}
-
-    if verbose:
-        print(f"[CouponUpdater] Aktywnych kuponów do sprawdzenia: {len(rows)}")
-
-    # Jeden request na datę (bez filtra ligi — free plan API-Football tego wymaga)
-    date_cache: dict[str, list] = {}
-    req_count = 0
-    stats = {"closed": 0, "partial": 0, "errors": 0}
-
-    def _get_fixtures_for_date(date_str: str) -> list[dict]:
-        nonlocal req_count
-        if date_str in date_cache:
-            return date_cache[date_str]
-        if not data_w_zasiegu_af(date_str):
-            log.info("Data %s poza zasiegiem API-Football (prog %d dni) —"
-                     " nie wydaje zapytania.", date_str, AF_HORYZONT_DNI)
-            date_cache[date_str] = []
-            return []
-        if req_count >= 80:
-            date_cache[date_str] = []
-            return []
-        naglowki = _naglowek_af(api_key)
-        if naglowki is None:
-            date_cache[date_str] = []
-            return []
-        try:
-            r = requests.get(
-                f"{API_BASE}/fixtures",
-                headers=naglowki,
-                params={"date": date_str},
-                timeout=15,
-            )
-            r.raise_for_status()
-            date_cache[date_str] = r.json().get("response", [])
-        except (requests.RequestException, ValueError, KeyError) as e:
-            log.warning("API-Football date-fetch error (date=%s): %s", date_str, e)
-            date_cache[date_str] = []
-        req_count += 1
-        time.sleep(0.3)
-        return date_cache[date_str]
-
-    for row in rows:
-        coupon_id = row["id"]
-        legs = json.loads(row["legs_json"])
-        total_odds = row["total_odds"]
-        stake = row["stake_pln"]
-        match_date = row["match_date_first"]
-
-        # Sprawdź czy data nie jest za stara
-        try:
-            leg_date = datetime.fromisoformat(match_date).date()
-            if leg_date < cutoff:
-                if verbose:
-                    print(f"  [SKIP] Kupon #{coupon_id} — data {match_date} za stara (>{days_back}d)")
-                continue
-        except (ValueError, TypeError):
-            pass
-
-        leg_results: list[int | None] = []
-
-        for leg in legs:
-            home = leg.get("home", leg.get("mecz", "").split(" vs ")[0])
-            away = leg.get("away", leg.get("mecz", "").split(" vs ")[-1])
-            tip = leg.get("tip", "")
-
-            fixtures = []
-            if req_count < 75:
-                fixtures = _get_fixtures_for_date(match_date[:10])
-
-            pending_mock = {"team_home": home, "team_away": away}
-            wynik = _znajdz_wynik(pending_mock, fixtures)
-
-            # FALLBACK: Scraper dla kuponu (krytyczne!)
-            if not wynik:
-                try:
-                    from footstats.scrapers.flashscore_results import get_match_result
-                    if verbose:
-                        reason = "Limit API" if req_count >= 75 else "Brak w API"
-                        print(f"  [COUPON SCRAPER FALLBACK] {home} vs {away} ({reason})...")
-                    wynik = get_match_result(home, away, match_date[:10])
-                except (OSError, ValueError, AttributeError) as e:
-                    log.debug("Coupon fallback scraper error: %s", e)
-
-            if wynik:
-                correct = oblicz_tip_correct(tip, wynik)
-                leg_results.append(correct)
-                if verbose:
-                    symbol = "✓" if correct == 1 else ("✗" if correct == 0 else "?")
-                    print(f"  [{symbol}] {home} vs {away} → {wynik} (typ: {tip})")
-            else:
-                leg_results.append(None)
-                if verbose:
-                    print(f"  [NOT FOUND] {home} vs {away} ({match_date[:10]})")
-
-        # Oceń kupon
-        if None in leg_results:
-            stats["partial"] += 1
-            if verbose:
-                print(f"  [PARTIAL] Kupon #{coupon_id} — czekam na brakujące wyniki")
-            continue
-
-        all_correct = all(r == 1 for r in leg_results)
-        new_status = "WIN" if all_correct else "LOSE"
-        payout = round(stake * total_odds, 2) if all_correct else 0.0
-        roi = round((payout - stake) / stake * 100, 1) if stake else 0.0
-
-        if verbose:
-            tag = "DRY" if dry_run else "CLOSE"
-            print(f"  [{tag}] Kupon #{coupon_id} → {new_status} | wypłata: {payout} PLN | ROI: {roi}%")
-
-        if not dry_run:
-            try:
-                with _connect() as conn:
-                    conn.execute(
-                        "UPDATE coupons SET status=?, payout_pln=?, roi_pct=?, "
-                        "settled_at=COALESCE(settled_at, CURRENT_TIMESTAMP) WHERE id=?",
-                        (new_status, payout, roi, coupon_id),
-                    )
-                    # Aktualizuj bankroll przy wygranej
-                    if all_correct and payout > 0:
-                        cur_balance = conn.execute(
-                            "SELECT balance FROM bankroll_state ORDER BY id DESC LIMIT 1"
-                        ).fetchone()
-                        if cur_balance:
-                            new_balance = round(cur_balance["balance"] + payout, 2)
-                            conn.execute(
-                                "UPDATE bankroll_state SET balance=?, updated_at=? WHERE id=(SELECT MAX(id) FROM bankroll_state)",
-                                (new_balance, datetime.now().isoformat()),
-                            )
-                            conn.execute(
-                                "INSERT INTO bankroll_history (timestamp, change_pln, new_balance, type, description) VALUES (?,?,?,?,?)",
-                                (datetime.now().isoformat(), payout, new_balance, "WIN", f"Kupon #{coupon_id} WIN"),
-                            )
-                stats["closed"] += 1
-            except (OSError, ValueError, RuntimeError) as e:
-                log.error("Błąd zamykania kuponu ID=%s: %s", coupon_id, e)
-                stats["errors"] += 1
-
-    if verbose:
-        print(f"\n[CouponUpdater] Zamknięte: {stats['closed']} | Częściowe: {stats['partial']} | Błędy: {stats['errors']}")
-    return stats
-
-
 if __name__ == "__main__":
     import argparse
     logging.basicConfig(level=logging.WARNING)
@@ -842,5 +664,3 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     update_pending(days_back=args.dni, dry_run=args.dry, verbose=True)
-    print()
-    update_active_coupons(days_back=args.dni, dry_run=args.dry, verbose=True)

@@ -8,9 +8,10 @@ from __future__ import annotations
 import math
 
 
-def to_pct(v, default: float = 33.0) -> float:
+def to_pct(v) -> float | None:
+    """Prawdopodobieństwo w % albo None, gdy brak danych (bez zmyślonych domyślnych)."""
     if v is None:
-        return default
+        return None
     f = float(v)
     return round(f * 100 if 0 < f < 1.0 else f, 1)
 
@@ -60,52 +61,68 @@ def dc_odds(o_a, o_b, o_other):
 
 
 def build_tips(m: dict) -> dict:
-    """Zbuduj listę typów (1, 1X, X, X2, 2, BTTS, Over...) z meczu predykcji."""
+    """Zbuduj listę typów (1, 1X, X, X2, 2, BTTS, Over...) z meczu predykcji.
+
+    Brak prawdopodobieństwa = brak typu: niekompletne 1X2 pomija typy 1/1X/X/X2/2
+    i sugestię, brak Over 2.5 pomija Over 1.5/2.5, brak BTTS pomija oba typy BTTS.
+    Odpowiadające pola `prob_*` mają wtedy None.
+    """
     ml = m.get("pred_ml") or {}
     odds = m.get("odds") or {}
-    ph = to_pct(ml.get("prob_home_win"), 40.0)
-    pr = to_pct(ml.get("prob_draw"), 25.0)
-    pp = to_pct(ml.get("prob_away_win"), 35.0)
-    po = to_pct(ml.get("prob_over_25"), 55.0)
-    pbt = to_pct(ml.get("prob_btts_yes"), 45.0)
-    s12 = ph + pr + pp or 100.0
-    ph = round(ph / s12 * 100, 1)
-    pr = round(pr / s12 * 100, 1)
-    pp = round(100.0 - ph - pr, 1)
+    ph = to_pct(ml.get("prob_home_win"))
+    pr = to_pct(ml.get("prob_draw"))
+    pp = to_pct(ml.get("prob_away_win"))
+    po = to_pct(ml.get("prob_over_25"))
+    pbt = to_pct(ml.get("prob_btts_yes"))
 
-    o1 = odds.get("home") or fair_odds(ph)
-    ox = odds.get("draw") or fair_odds(pr)
-    o2 = odds.get("away") or fair_odds(pp)
-    o1x = dc_odds(o1, ox, o2) or fair_odds(round(ph + pr, 1))
-    ox2 = dc_odds(ox, o2, o1) or fair_odds(round(pr + pp, 1))
+    tips: list[dict] = []
+    suggested_tip = None
+    if ph is not None and pr is not None and pp is not None:
+        s12 = ph + pr + pp or 100.0
+        ph = round(ph / s12 * 100, 1)
+        pr = round(pr / s12 * 100, 1)
+        pp = round(100.0 - ph - pr, 1)
 
-    pbtts_no = round(100.0 - pbt, 1)
-    o_btts_y = odds.get("btts") or fair_odds(pbt)
-    o_btts_n = odds.get("btts_no") or fair_odds(pbtts_no)
+        o1 = odds.get("home") or fair_odds(ph)
+        ox = odds.get("draw") or fair_odds(pr)
+        o2 = odds.get("away") or fair_odds(pp)
+        o1x = dc_odds(o1, ox, o2) or fair_odds(round(ph + pr, 1))
+        ox2 = dc_odds(ox, o2, o1) or fair_odds(round(pr + pp, 1))
+        tips += [
+            {"tip": "1",        "label": "1 – Gosp.",  "odds": o1,       "prob": ph,              "color": "indigo"},
+            {"tip": "1X",       "label": "1X",          "odds": o1x,      "prob": round(ph + pr, 1), "color": "blue"},
+            {"tip": "X",        "label": "X – Remis",  "odds": ox,       "prob": pr,              "color": "slate"},
+            {"tip": "X2",       "label": "X2",          "odds": ox2,      "prob": round(pr + pp, 1), "color": "purple"},
+            {"tip": "2",        "label": "2 – Gość",   "odds": o2,       "prob": pp,              "color": "violet"},
+        ]
+        # Sugerowany typ = najbardziej prawdopodobny wynik 1X2 (argmax), NIE zawsze "1".
+        # Wcześniej GUI brało tips[0] (stała kolejność listy) → zawsze "1".
+        suggested_tip = max(
+            ({"tip": "1", "odds": o1, "prob": ph},
+             {"tip": "X", "odds": ox, "prob": pr},
+             {"tip": "2", "odds": o2, "prob": pp}),
+            key=lambda t: t["prob"],
+        )
+    else:
+        ph = pr = pp = None
 
-    po15 = over15_z_over25(po)
-    o_o15 = odds.get("over_1_5") or fair_odds(po15)
-    o_o25 = odds.get("over_2_5") or fair_odds(po)
+    if pbt is not None:
+        pbtts_no = round(100.0 - pbt, 1)
+        o_btts_y = odds.get("btts") or fair_odds(pbt)
+        o_btts_n = odds.get("btts_no") or fair_odds(pbtts_no)
+        tips += [
+            {"tip": "BTTS",     "label": "Obie str.",  "odds": o_btts_y, "prob": pbt,             "color": "amber"},
+            {"tip": "BTTS nie", "label": "Nie obie",   "odds": o_btts_n, "prob": pbtts_no,        "color": "orange"},
+        ]
 
-    tips = [
-        {"tip": "1",        "label": "1 – Gosp.",  "odds": o1,       "prob": ph,              "color": "indigo"},
-        {"tip": "1X",       "label": "1X",          "odds": o1x,      "prob": round(ph + pr, 1), "color": "blue"},
-        {"tip": "X",        "label": "X – Remis",  "odds": ox,       "prob": pr,              "color": "slate"},
-        {"tip": "X2",       "label": "X2",          "odds": ox2,      "prob": round(pr + pp, 1), "color": "purple"},
-        {"tip": "2",        "label": "2 – Gość",   "odds": o2,       "prob": pp,              "color": "violet"},
-        {"tip": "BTTS",     "label": "Obie str.",  "odds": o_btts_y, "prob": pbt,             "color": "amber"},
-        {"tip": "BTTS nie", "label": "Nie obie",   "odds": o_btts_n, "prob": pbtts_no,        "color": "orange"},
-        {"tip": "Over 1.5", "label": "Over 1.5",   "odds": o_o15,    "prob": po15,            "color": "teal"},
-        {"tip": "Over 2.5", "label": "Over 2.5",   "odds": o_o25,    "prob": po,              "color": "emerald"},
-    ]
-    # Sugerowany typ = najbardziej prawdopodobny wynik 1X2 (argmax), NIE zawsze "1".
-    # Wcześniej GUI brało tips[0] (stała kolejność listy) → zawsze "1".
-    suggested_tip = max(
-        ({"tip": "1", "odds": o1, "prob": ph},
-         {"tip": "X", "odds": ox, "prob": pr},
-         {"tip": "2", "odds": o2, "prob": pp}),
-        key=lambda t: t["prob"],
-    )
+    if po is not None:
+        po15 = over15_z_over25(po)
+        o_o15 = odds.get("over_1_5") or fair_odds(po15)
+        o_o25 = odds.get("over_2_5") or fair_odds(po)
+        tips += [
+            {"tip": "Over 1.5", "label": "Over 1.5",   "odds": o_o15,    "prob": po15,            "color": "teal"},
+            {"tip": "Over 2.5", "label": "Over 2.5",   "odds": o_o25,    "prob": po,              "color": "emerald"},
+        ]
 
     return {
         "id": m["id"], "home": m["gosp"], "away": m["gosc"],

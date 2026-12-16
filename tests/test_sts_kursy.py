@@ -213,3 +213,18 @@ def test_porownaj_z_predykcjami_no_value_skipped():
     ]
     # implied(1.50) = 66.7% > nasze 60% -> brak value
     assert porownaj_z_predykcjami(predykcje, oferta=oferta) == []
+
+
+def test_znajdz_kurs_odrzuca_zgodnosc_tylko_jednej_druzyny():
+    """Gospodarz zgodny w 100%, gosc zupelnie inny — to inny mecz."""
+    oferta = [{"team1": "Real Madrid", "team2": "Sevilla", "k1": 1.5, "kx": 4.0, "k2": 6.0}]
+    assert znajdz_kurs("Real Madrid", "Barcelona", oferta) is None
+
+
+def test_znajdz_kurs_wymaga_obu_stron():
+    oferta = [
+        {"team1": "Real Madrid", "team2": "Sevilla", "k1": 1.5, "kx": 4.0, "k2": 6.0},
+        {"team1": "Real Madrid", "team2": "Barcelona", "k1": 2.1, "kx": 3.4, "k2": 3.3},
+    ]
+    wynik = znajdz_kurs("Real Madrid", "Barcelona", oferta)
+    assert wynik is not None and wynik["team2"] == "Barcelona"

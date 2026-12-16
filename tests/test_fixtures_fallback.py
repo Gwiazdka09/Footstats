@@ -17,7 +17,7 @@ from footstats.scrapers.fixtures_fallback import FixturesFallbackClient
 _AF_FIXTURE = {
     "fixture": {
         "id": 123,
-        "date": "2026-08-01T18:30:00+02:00",
+        "date": "2026-08-01T18:30:00+00:00",   # zapytanie idzie z timezone=UTC
         "status": {"short": "NS"},
     },
     "league": {"name": "Premier League"},
@@ -260,3 +260,34 @@ def test_oba_zrodla_martwe_zwraca_blad(monkeypatch):
     r = cd.generuj_system_draft(dni=2, dry_run=True)
     assert r["ok"] is False
     assert "fallback" in r["error"].lower()
+
+
+# ── spójność stref czasowych (Cloud Run = UTC) ───────────────────────────────
+
+
+def test_fallback_prosi_af_o_czas_utc():
+    af = _klient_af([])
+    FixturesFallbackClient(klient_af=af, dni=1).predykcje_tygodnia()
+    assert af._get.call_args.args[1]["timezone"] == "UTC"
+
+
+def test_fallback_normalizuje_przesuniecie_do_utc_i_daje_data_full():
+    fx = {**_AF_FIXTURE, "fixture": {**_AF_FIXTURE["fixture"],
+                                     "date": "2026-08-01T18:30:00+02:00"}}
+    m = FixturesFallbackClient(klient_af=_klient_af([fx]), dni=1).predykcje_tygodnia()[0]
+    assert (m["data"], m["godzina"]) == ("2026-08-01", "16:30")
+    assert m["data_full"] == "2026-08-01T16:30:00+00:00"
+
+
+def test_mecz_z_fallbacku_sprzed_godziny_jest_odfiltrowany_jako_rozpoczety():
+    from datetime import datetime, timedelta, timezone
+
+    from footstats.core.daily_filters import filtruj_rozpoczete
+
+    start = datetime.now(timezone.utc) - timedelta(hours=1)
+    fx = {**_AF_FIXTURE, "fixture": {**_AF_FIXTURE["fixture"],
+                                     "date": start.strftime("%Y-%m-%dT%H:%M:%S+00:00")}}
+    m = FixturesFallbackClient(klient_af=_klient_af([fx]), dni=1).predykcje_tygodnia()[0]
+    wejscie = [{"gospodarz": m["gosp"], "goscie": m["gosc"],
+                "data": m["data"], "godzina": m["godzina"]}]
+    assert filtruj_rozpoczete(wejscie) == []

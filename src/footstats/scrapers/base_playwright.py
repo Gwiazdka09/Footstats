@@ -52,6 +52,11 @@ except ImportError:
 
 _T = TypeVar("_T")
 
+def _znacznik_czasu() -> str:
+    """Znacznik do nazw plików — bez ':' (niedozwolony w nazwach plików Windows)."""
+    return datetime.now().strftime("%Y%m%dT%H%M%S")
+
+
 playwright_circuit = CircuitBreaker("playwright", failure_threshold=3, recovery_timeout=120)
 DEFAULT_TIMEOUT_MS = 30000
 
@@ -78,13 +83,15 @@ def browser_context(headless: bool = True, **launch_kwargs: Any) -> Generator[Br
         logger.error("[PW] Błąd w browser context: %s", e)
         raise
     finally:
-        if browser:
-            try:
-                browser.close()
-                logger.debug("[PW] Browser zamknięty")
-            except (PWTimeout, PWError) as e:
-                logger.warning("[PW] Błąd przy zamykaniu browsera: %s", e)
-        p.stop()
+        try:
+            if browser:
+                try:
+                    browser.close()
+                    logger.debug("[PW] Browser zamknięty")
+                except (PWTimeout, PWError) as e:
+                    logger.warning("[PW] Błąd przy zamykaniu browsera: %s", e)
+        finally:
+            p.stop()  # zawsze, także gdy close() rzuci inny wyjątek
 
 
 @contextmanager
@@ -109,7 +116,7 @@ def page_context(browser: Browser, **context_kwargs: Any) -> Generator[Page, Non
         logger.error("[PW] Timeout (> %dms): %s", DEFAULT_TIMEOUT_MS, e)
         if page:
             try:
-                page.screenshot(path=f"pw_timeout_{datetime.now().isoformat()}.png")
+                page.screenshot(path=f"pw_timeout_{_znacznik_czasu()}.png")
             except (PWTimeout, PWError, OSError):
                 pass
         raise
@@ -117,7 +124,7 @@ def page_context(browser: Browser, **context_kwargs: Any) -> Generator[Page, Non
         logger.error("[PW] Błąd na stronie: %s", e)
         if page:
             try:
-                page.screenshot(path=f"pw_error_{datetime.now().isoformat()}.png")
+                page.screenshot(path=f"pw_error_{_znacznik_czasu()}.png")
             except (PWTimeout, PWError, OSError):
                 pass
         raise
