@@ -506,19 +506,22 @@ def _scout_bot_ocen(
         # Dopasuj typ do P_MAP
         p_val = szansa / 100.0   # juz jako ulamek
         kurs  = None
-        for klucz, (p_ref, odds_key) in P_MAP.items():
-            if klucz in typ_opis.upper() or klucz in typ_opis:
-                # Sprawdz kurs
-                if odds_key and isinstance(odds, dict):
-                    k = odds.get(odds_key)
-                    if k:
-                        try:
-                            kurs = float(str(k).replace(",", "."))
-                        except (ValueError, TypeError):
-                            log.warning("Kurs %r (%s) nie do odczytania — EV dla"
-                                        " tego typu NIE zostanie policzone", k, odds_key)
-                            kurs = None
-                break
+        # Dopasowanie po KODZIE typu (np. "1X – ...", "BTTS TAK"), nie po
+        # podciagu: "1" lapalo "1X"/"12", a "2" lapalo "Over 2.5".
+        kod = typ_opis.split(" – ")[0].strip()
+        if kod not in P_MAP:
+            kod = next((k for k in ("BTTS", "Over 2.5", "Under 2.5")
+                        if kod.upper().startswith(k.upper())), kod)
+        odds_key = P_MAP[kod][1] if kod in P_MAP else None
+        if odds_key and isinstance(odds, dict):
+            k = odds.get(odds_key)
+            if k:
+                try:
+                    kurs = float(str(k).replace(",", "."))
+                except (ValueError, TypeError):
+                    log.warning("Kurs %r (%s) nie do odczytania — EV dla"
+                                " tego typu NIE zostanie policzone", k, odds_key)
+                    kurs = None
 
         if kurs and kurs > 1.0:
             ev = round(p_val * kurs - 1.0, 3)
