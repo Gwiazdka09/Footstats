@@ -198,8 +198,9 @@ def _find_event_id(page, team_id: int, home: str, away: str, data: str) -> Optio
         try:
             ev_date = datetime.fromtimestamp(ts, tz=timezone.utc).date()
             diff = abs((ev_date - target_date).days)
-        except (TypeError, ValueError, OSError, OverflowError):
-            continue  # brak poprawnej daty — nie da się zweryfikować terminu
+        except (TypeError, ValueError, OSError, OverflowError) as e:
+            logger.debug("SofaScore: pomijam event %s — zła data (%s)", eid, e)
+            continue  # nie da się zweryfikować terminu
         if diff > 1:
             continue
 

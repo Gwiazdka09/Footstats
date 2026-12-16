@@ -199,6 +199,8 @@ def _para_pasuje(gospodarz: str, goscie: str, m_g: str, m_a: str) -> bool:
     Zastępuje dopasowanie po podciągu ("legia" in "legia ii", pusty ciąg pasował
     do wszystkiego). `team_similarity` zna rezerwy/młodzież i zwraca 0.0 dla pustych nazw.
     """
+    if not all(str(n).strip() for n in (gospodarz, goscie, m_g, m_a)):
+        return False  # pusta nazwa nie moze pasowac do niczego
     return (
         team_similarity(gospodarz, m_g) >= PROG_DOPASOWANIA_MECZU
         and team_similarity(goscie, m_a) >= PROG_DOPASOWANIA_MECZU
