@@ -310,10 +310,14 @@ def szybkie_pewniaczki_2dni(
         # λ ramienia Poissona do `model_log` — patrz komentarz przy `lambda_poisson_h`.
         _lam_g = None
         _lam_a = None
+        # Ramiona ensemble do `model_log`; None = ensemble nie wystartował / brak ramienia.
+        _arm_pois = None
+        _arm_rynek = None
+        _w_rynek = None
         if df_mecze is not None:
             try:
                 from footstats.core.poisson import predict_match
-                from footstats.core.ensemble import ensemble_probs
+                from footstats.core.ensemble import effective_market_weight, ensemble_probs
                 _fort_g = fortress_sys.analiza(g) if fortress_sys else None
                 _h2h_g  = h2h_sys.analiza(g, a)  if h2h_sys  else None
                 _h2h_a  = h2h_sys.analiza(a, g)  if h2h_sys  else None
@@ -344,8 +348,13 @@ def szybkie_pewniaczki_2dni(
                     if USE_DIXON_COLES:
                         from footstats.core.poisson_bayesian import blend_dixon_coles
                         _p_pois = blend_dixon_coles(_p_pois, g, a, df_mecze, w_bayesian=W_BAYESIAN)
+                    # Oba ramiona + waga idą do `model_log` (kontrfaktyczny dobór
+                    # ENSEMBLE_MARKET_WEIGHT po rozliczeniu). Kopie — nie mutujemy.
+                    _arm_pois = dict(_p_pois)
                     if ma_ml:
                         _p_bzz  = {"pw": pw, "pr": pr, "pp": pp, "bt": bt, "o25": o25}
+                        _arm_rynek = dict(_p_bzz)
+                        _w_rynek = effective_market_weight(liga)
                         _fin = ensemble_probs(_p_pois, _p_bzz, liga=liga)
                     else:
                         # Brak ramienia ML (fallback fixtures) — czysty Poisson,
@@ -441,6 +450,11 @@ def szybkie_pewniaczki_2dni(
             # z koncowych prawdopodobienstw. Bzzoiro λ nie ma → None, nie zero.
             "lambda_poisson_h": _lam_g if poisson_blend else None,
             "lambda_poisson_a": _lam_a if poisson_blend else None,
+            # Wejścia ensemble PRZED blendem (skala %, jak pw/pr/pp) + waga rynku.
+            # arm_rynek/ensemble_w_rynek = None, gdy brak ramienia ML (czysty Poisson).
+            "arm_poisson":      _arm_pois if poisson_blend else None,
+            "arm_rynek":        _arm_rynek if poisson_blend else None,
+            "ensemble_w_rynek": _w_rynek if poisson_blend else None,
             "wynik_g":    wg,
             "wynik_a":    wa,
             "odds":         odds,

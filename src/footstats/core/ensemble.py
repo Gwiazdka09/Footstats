@@ -40,6 +40,18 @@ def get_weights_for_league(liga: str | None = None) -> dict:
     return _DEFAULT_WEIGHTS
 
 
+def effective_market_weight(liga: str | None = None) -> float:
+    """Efektywna waga ramienia rynku (0..1), taka jaka realnie użyje `ensemble_probs`.
+
+    Znormalizowana tak samo jak w blendzie (bzzoiro / (poisson + bzzoiro)), więc
+    wartość zapisana w `model_log` pozwala odtworzyć wynik blendu 1:1.
+    """
+    w = get_weights_for_league(liga)
+    wp = w.get("poisson", 0.45)
+    wb = w.get("bzzoiro", 0.55)
+    return wb / (wp + wb)
+
+
 def ensemble_probs(
     p_poisson: dict,
     p_bzzoiro: dict,

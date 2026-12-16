@@ -41,6 +41,23 @@ _AWARIE_ZAPISU = _AWARIE_DANYCH + _AWARIE_BAZY
 log = logging.getLogger(__name__)
 
 
+# (klucz w kandydacie -> sufiks kolumny); prefiks p_pois_ / p_rynek_ per ramie.
+_MAPA_RAMION = (("pw", "home"), ("pr", "draw"), ("pp", "away"), ("bt", "bt"), ("o25", "o25"))
+_KOLUMNY_RAMION = tuple(
+    f"{pref}_{suf}" for pref in ("p_pois", "p_rynek") for _, suf in _MAPA_RAMION
+) + ("ensemble_w_rynek",)
+
+
+def _wartosci_ramion(kandydat: dict) -> tuple:
+    """Wartości kolumn ramion w kolejności `_KOLUMNY_RAMION`; brak ramienia/klucza → None."""
+    wartosci: list = []
+    for klucz in ("arm_poisson", "arm_rynek"):
+        ramie = kandydat.get(klucz) or {}
+        wartosci.extend(ramie.get(k) for k, _ in _MAPA_RAMION)
+    wartosci.append(kandydat.get("ensemble_w_rynek"))
+    return tuple(wartosci)
+
+
 def init_kalibracja_log() -> None:
     """Tworzy tabelę jeśli nie istnieje. Bezpieczne przy wielokrotnym wywołaniu."""
     with _connect() as conn:
@@ -97,7 +114,14 @@ def init_kalibracja_log() -> None:
                 absencje_udzial_home  REAL,
                 absencje_udzial_away  REAL,
                 absencje_pewne_home   INTEGER,
-                absencje_pewne_away   INTEGER
+                absencje_pewne_away   INTEGER,
+                -- Oba ramiona ensemble PRZED blendem (skala %, jak prob_*) oraz
+                -- efektywna waga rynku (0..1). NULL = ramienia nie bylo.
+                p_pois_home  REAL, p_pois_draw  REAL, p_pois_away  REAL,
+                p_pois_bt    REAL, p_pois_o25   REAL,
+                p_rynek_home REAL, p_rynek_draw REAL, p_rynek_away REAL,
+                p_rynek_bt   REAL, p_rynek_o25  REAL,
+                ensemble_w_rynek REAL
             );
             CREATE INDEX IF NOT EXISTS idx_model_log_mecz
                 ON model_log (team_home, team_away, match_date);
@@ -126,6 +150,9 @@ def init_kalibracja_log() -> None:
             conn.execute(
                 f"ALTER TABLE model_log ADD COLUMN IF NOT EXISTS {_kol} {_typ}"
             )
+        # Ramiona ensemble (kontrfaktyczny dobor wagi rynku) — tabela zyje na prod.
+        for _kol in _KOLUMNY_RAMION:
+            conn.execute(f"ALTER TABLE model_log ADD COLUMN IF NOT EXISTS {_kol} REAL")
 
 
 def _argmax_1x2(pw: float, pr: float, pp: float) -> str:
@@ -175,10 +202,12 @@ def zapisz_ocene(kandydat: dict, zrodlo: str = "final") -> int | None:
                  lambda_h, lambda_a, model_tip, zrodlo, model_source,
                  p_over_abs, edge_absencje, rynek_p_over,
                  absencje_udzial_home, absencje_udzial_away,
-                 absencje_pewne_home, absencje_pewne_away)
+                 absencje_pewne_home, absencje_pewne_away,
+                 """ + ", ".join(_KOLUMNY_RAMION) + """)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?) RETURNING id
-            """,
+                    ?, ?, ?, ?, ?, ?, ?,
+                    """ + ", ".join("?" * len(_KOLUMNY_RAMION)) + """) RETURNING id
+            """,  # nosec B608 — kolumny ze stalej, nie z wejscia
             (data, str(kandydat.get("liga") or ""), home, away,
              float(pw), float(pr), float(pp),
              kandydat.get("o25"), kandydat.get("bt"),
@@ -196,7 +225,8 @@ def zapisz_ocene(kandydat: dict, zrodlo: str = "final") -> int | None:
              kandydat.get("absencje_udzial_home"),
              kandydat.get("absencje_udzial_away"),
              kandydat.get("absencje_pewne_home"),
-             kandydat.get("absencje_pewne_away")),
+             kandydat.get("absencje_pewne_away"),
+             *_wartosci_ramion(kandydat)),
         ).fetchone()
         return row["id"] if row else None
 
