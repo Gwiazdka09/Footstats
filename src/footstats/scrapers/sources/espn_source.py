@@ -55,7 +55,8 @@ def _wszystkie_zakonczone(events: list) -> bool:
     for ev in events:
         try:
             status = str(ev["status"]["type"]["name"])
-        except (KeyError, TypeError):
+        except (KeyError, TypeError) as e:
+            log.debug("espn: zdarzenie bez statusu, dnia nie cache'uję (%s)", e)
             return False
         if status != _STATUS_KONIEC and not status.startswith(_PREFIKS_STATUSU_FINALNEGO):
             return False
