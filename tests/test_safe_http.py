@@ -155,3 +155,11 @@ def test_parametry_ida_do_requests(monkeypatch):
     assert zebrane["params"] == {"a": 1}
     assert zebrane["headers"] == {"K": "v"}
     assert zebrane["timeout"] == 7
+
+
+def test_429_na_ostatniej_probie_nie_spi_i_zwraca_none(monkeypatch, bez_spania):
+    """G-du-8: po ostatniej próbie sen 62s jest bezcelowy — wracamy od razu."""
+    w = _podstaw(monkeypatch, [_Odpowiedz(429), _Odpowiedz(429)])
+    assert BezpiecznyHTTP.get("http://x", retries=1) is None
+    assert w["n"] == 2
+    assert bez_spania == [62], "sen tylko między próbami, nie po ostatniej"
