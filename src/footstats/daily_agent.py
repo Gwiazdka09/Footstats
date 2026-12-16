@@ -692,6 +692,7 @@ from footstats.core.daily_phases import _dodaj_kelly, _waliduj_kupon_groq
 # ── Ensemble + faza final + decision score helpers (core/daily_phases.py) ──
 from footstats.core.daily_phases import (
     _apply_national_lambda,
+    _synchronizuj_pred,
     _oblicz_roznica_modeli,
     _enrichuj_finalna_faza,
     _zapisz_next_final_txt,
@@ -1207,6 +1208,7 @@ def main():
                     if d_over or d_btts:
                         k["o25"] = max(0.0, min(100.0, (k.get("o25") or 0.0) + d_over))
                         k["bt"]  = max(0.0, min(100.0, (k.get("bt")  or 0.0) + d_btts))
+                        _synchronizuj_pred(k)
         except ImportError as e:
             log.warning("Baza sedziow niedostepna (%s) — korekta o25/btts"
                         " po sedzim NIE zostala zastosowana w tym przebiegu", e)
