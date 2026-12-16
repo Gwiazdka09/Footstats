@@ -410,41 +410,33 @@ class APIFootball:
 
             # 2. Pobierz predykcje dla tego meczu (1 req/mecz)
             pred_data = self._get("/predictions", params={"fixture": fix_id})
-            pw = pr = pp = o25 = bt = 50.0
             odds: dict = {}
+            pct: dict = {}
+            pred_list = (pred_data or {}).get("response", [])
+            if pred_list:
+                pct = pred_list[0].get("predictions", {}).get("percent", {}) or {}
+            # Kursy z predykcji API: brak w /predictions – zostawiamy puste
 
-            if pred_data:
-                pred_list = pred_data.get("response", [])
-                if pred_list:
-                    p = pred_list[0]
-                    pct = p.get("predictions", {}).get("percent", {})
-                    try:
-                        # WSZYSTKIE TRZY albo zadna. `pct.get(k, "50%") or "50%"`
-                        # podstawialo domyslna wartosc PER POLE, wiec brak samego
-                        # `away` dawal realne 60/20 obok domyslnego 25 — suma 105%.
-                        brakujace = [k for k in ("home", "draw", "away")
-                                     if not str(pct.get(k) or "").strip()]
-                        if brakujace:
-                            raise ValueError(f"brak pol: {brakujace}")
-                        _pw = float(str(pct["home"]).replace("%", ""))
-                        _pr = float(str(pct["draw"]).replace("%", ""))
-                        _pp = float(str(pct["away"]).replace("%", ""))
-                    except (ValueError, TypeError, KeyError) as e:
-                        # WSZYSTKO ALBO NIC. Wczesniej przypisanie szlo wprost do
-                        # pw/pr/pp, wiec blad na `draw` zostawial REALNE `pw` obok
-                        # DOMYSLNYCH pr/pp (50/50) — mieszanka szla prosto do progu
-                        # selekcji `max_p` i sumowala sie nawet do 150%.
-                        # 50/50/50 to wartosci z resetu na poczatku iteracji,
-                        # NIE "25%" z dawnych `pct.get(k, "25%")` — tamte nigdy
-                        # nie byly osiagalne jako komplet.
-                        log.warning("Predykcje API-Football dla meczu %s nie do"
-                                    " odczytania (%s: %s) — zostaja wartosci"
-                                    " domyslne 50/50/50, czyli BRAK sygnalu",
-                                    fix_id, type(e).__name__, e)
-                    else:
-                        pw, pr, pp = _pw, _pr, _pp
-
-                    # Kursy z predykcji API: brak w /predictions – zostawiamy puste
+            # WSZYSTKIE TRZY albo mecz wypada. Brak danych to BRAK, nie 50/50/50
+            # (suma 150% przechodzila prog `max_p`, a liczba wygladala jak
+            # prawdziwa predykcja) ani realne `pw` obok domyslnych `pr`/`pp`.
+            try:
+                brakujace = [k for k in ("home", "draw", "away")
+                             if not str(pct.get(k) or "").strip()]
+                if brakujace:
+                    raise ValueError(f"brak pol: {brakujace}")
+                _pw = float(str(pct["home"]).replace("%", ""))
+                _pr = float(str(pct["draw"]).replace("%", ""))
+                _pp = float(str(pct["away"]).replace("%", ""))
+            except (ValueError, TypeError, KeyError) as e:
+                log.warning("Predykcje API-Football dla meczu %s nie do"
+                            " odczytania (%s: %s) — mecz pominiety, brak sygnalu",
+                            fix_id, type(e).__name__, e)
+                continue
+            pw, pr, pp = _pw, _pr, _pp
+            # /predictions nie podaje prawdopodobienstwa Over 2.5 ani BTTS —
+            # None = brak (konsumenci traktuja None/0 jako brak, nie jako 50%).
+            o25 = bt = None
 
             # Filtruj po progu
             max_p = max(pw, pr, pp) / 100.0
