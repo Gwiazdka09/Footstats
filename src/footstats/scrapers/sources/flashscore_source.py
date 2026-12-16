@@ -24,6 +24,7 @@ from footstats.utils.paths import katalog_cache
 
 import requests
 
+from footstats.scrapers.flashscore_results import _czy_zakonczony
 from footstats.scrapers.sources.base import MatchData
 
 log = logging.getLogger(__name__)
@@ -112,7 +113,7 @@ class FlashScoreSource:
 
             a_attrs = m.group(2)
             # Tylko zakończone mecze: live/zaplanowane mają inną klasę -> pomijamy.
-            if "fin" not in a_attrs:
+            if not _czy_zakonczony(a_attrs):
                 continue
 
             teams_raw = _WZORZEC_TAGOW.sub("", m.group(1))

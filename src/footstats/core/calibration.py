@@ -18,7 +18,18 @@ Multiplier jest stosowany jako czynnik do efektywnego bankrollu przed Kelly.
 """
 from __future__ import annotations
 
+import logging
+import sqlite3
+
+import psycopg2
+
 from footstats.utils.db import connect as _connect
+
+log = logging.getLogger(__name__)
+
+# Produkcja = psycopg2, testy = sqlite3; awaria bazy ma dać neutralny mnożnik
+# z ostrzeżeniem, a nie przerwać krok Kelly'ego.
+_BLEDY_BAZY = (OSError, ValueError, RuntimeError, sqlite3.Error, psycopg2.Error)
 
 # Kalibracja długoterminowa (10 kuponów)
 MULTIPLIER_HIGH    = 1.2
@@ -44,7 +55,8 @@ def _last_coupon_statuses(n: int) -> list[str]:
                 (n,),
             ).fetchall()
         return [r["status"] for r in rows]
-    except (OSError, ValueError, RuntimeError):  # noqa: BLE001 — DB conn varies (SQLite/PG)
+    except _BLEDY_BAZY as e:
+        log.warning("_last_coupon_statuses: brak dostępu do bazy (%s) — pusta historia", e)
         return []
 
 
@@ -89,7 +101,8 @@ def get_stake_multiplier(n: int = LOOKBACK_N) -> float:
                 " ORDER BY created_at DESC, id DESC LIMIT ?",
                 (n,),
             ).fetchall()
-    except (OSError, ValueError, RuntimeError):  # noqa: BLE001 — DB conn varies (SQLite/PG)
+    except _BLEDY_BAZY as e:
+        log.warning("get_stake_multiplier: brak dostępu do bazy (%s) — mnożnik neutralny", e)
         return MULTIPLIER_NEUTRAL
 
     if not rows:
@@ -114,7 +127,8 @@ def calibration_summary(n: int = LOOKBACK_N) -> dict:
                 " WHERE status IN ('WON', 'LOST') ORDER BY created_at DESC LIMIT ?",
                 (n,),
             ).fetchall()
-    except (OSError, ValueError, RuntimeError):  # noqa: BLE001 — DB conn varies (SQLite/PG)
+    except _BLEDY_BAZY as e:
+        log.warning("calibration_summary: brak dostępu do bazy (%s) — podsumowanie pominięte", e)
         return {"error": "Brak dostępu do DB", "multiplier": MULTIPLIER_NEUTRAL}
 
     if not rows:

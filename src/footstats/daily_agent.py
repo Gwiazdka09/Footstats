@@ -15,6 +15,7 @@ import logging
 import os
 from datetime import datetime
 
+import psycopg2
 from rich.panel import Panel
 
 from footstats.utils.normalize import (
@@ -983,8 +984,8 @@ def main():
     try:
         from footstats.db.migrations import run_migrations
         run_migrations()
-    except (OSError, ValueError, RuntimeError, ImportError) as e:
-        log.warning("Migracje pominięte przy starcie joba: %s", e)
+    except (OSError, ValueError, RuntimeError, ImportError, psycopg2.Error) as e:
+        log.error("Migracje pominięte przy starcie joba: %s", e)
 
     # Krok 0: Auto-update wynikow pending meczow (pomijamy w dry-run)
     _sep("KROK 0 — Auto-update wynikow")

@@ -19,6 +19,7 @@ Kupon bez wpisu w `bankroll_history` to dziura w audycie.
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 import os
 
 import bcrypt
@@ -117,7 +118,7 @@ def _postaw(naglowki, **nadpisz):
         "selections": [_noga()],
         "total_odds": 1.85,
         "stake_pln": 10.0,
-        "match_date": "2026-08-02",
+        "match_date": _dzien(0),
     }
     ciało.update(nadpisz)
     return client.post("/api/coupon/place", headers=naglowki, json=ciało)
@@ -274,3 +275,33 @@ def test_bez_tokenu_odrzucone(baza):
     })
     assert r.status_code in (401, 403)
     assert baza["conn"].zawierajace("INSERT INTO coupons") == []
+
+
+# ── daty poszczególnych nóg ─────────────────────────────────────────────────
+
+def _dzien(za_ile: int) -> str:
+    return (date.today() + timedelta(days=za_ile)).isoformat()
+
+
+def test_noga_zachowuje_swoj_dzien_a_kupon_bierze_najwczesniejszy(naglowki, baza):
+    nogi = [{**_noga(), "match_date": _dzien(5)},
+            {**_noga(home="Wisla", away="Cracovia"), "match_date": _dzien(3) + "T18:00"}]
+    assert _postaw(naglowki, selections=nogi).status_code == 200
+    _, params = baza["conn"].zawierajace("INSERT INTO coupons")[0]
+    zapisane = next(json.loads(p) for p in params if str(p).startswith("["))
+    assert [n["match_date"] for n in zapisane] == [_dzien(5), _dzien(3)]
+    assert _dzien(3) in params
+    assert _dzien(0) not in params
+
+
+@pytest.mark.parametrize("dzien", ["jutro", "2999-01-01", _dzien(-2), _dzien(30), "2026-8-5"])
+def test_bledna_lub_odlegla_data_nogi_odrzucona(naglowki, baza, dzien):
+    r = _postaw(naglowki, selections=[{**_noga(), "match_date": dzien}])
+    assert r.status_code in (400, 422)
+    assert not baza["conn"].zawierajace("INSERT INTO coupons")
+
+
+def test_data_kuponu_z_przeszlosci_odrzucona_takze_przy_datach_nog(naglowki, baza):
+    r = _postaw(naglowki, match_date=_dzien(-3),
+                selections=[{**_noga(), "match_date": _dzien(1)}])
+    assert r.status_code in (400, 422)

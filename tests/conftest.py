@@ -249,6 +249,15 @@ def reset_ostrzezen_o_bazie():
 
 
 @pytest.fixture(autouse=True)
+def reset_ddl_raz_na_proces():
+    """Czyści pamięć „tabele już założone” — każdy test ma własną bazę."""
+    from footstats.core import clv_tracker, coupon_tracker
+    coupon_tracker.init_coupon_tables.cache_clear()
+    clv_tracker._ensure_clv_column.cache_clear()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def reset_rate_limiter():
     """Reset slowapi in-memory limiter before each test to prevent cross-test contamination."""
     try:

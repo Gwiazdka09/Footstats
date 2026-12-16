@@ -4,6 +4,7 @@ Regression dla bugu z code-review: operator smoke realnie INSERT-ował kupon
 do prod Neon + zjadał bankroll. Tryb validate_only musi zwrócić zanim cokolwiek
 zapisze.
 """
+from datetime import date
 import footstats.api.routes.coupons as coupons
 from footstats.api.routes.coupons import (
     PlaceCouponRequest,
@@ -45,7 +46,7 @@ def _req(validate_only: bool) -> PlaceCouponRequest:
                                   tip="1", odds=1.5, win_prob=60)],
         total_odds=1.5,
         stake_pln=2.0,
-        match_date="2099-01-01",
+        match_date=date.today().isoformat(),
         validate_only=validate_only,
     )
 

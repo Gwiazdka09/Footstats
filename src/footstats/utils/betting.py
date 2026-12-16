@@ -14,6 +14,23 @@ _KARNE = re.compile(r"(?<![a-z])(pens?|ap|karn\w*|k\.k\.)(?![a-z])", re.IGNORECA
 _LICZBA = r"\d+(?:[.,]\d+)?"
 
 
+def gole_90min_z_fixture(fixture: dict) -> tuple[int, int] | None:
+    """Gole z fixture API-Football liczone po 90 minutach (zasada: rozliczamy 90 min).
+
+    FT: `goals`. AET/PEN: `goals` zawiera dogrywke (i karne), wiec bierzemy
+    `score.fulltime`; gdy go brak -> None (nie da sie uczciwie rozliczyc).
+    """
+    status = fixture.get("fixture", {}).get("status", {}).get("short", "")
+    if status in ("AET", "PEN"):
+        zrodlo = (fixture.get("score") or {}).get("fulltime") or {}
+    else:
+        zrodlo = fixture.get("goals") or {}
+    home, away = zrodlo.get("home"), zrodlo.get("away")
+    if home is None or away is None:
+        return None
+    return home, away
+
+
 def _na_liczbe(tekst: str) -> float:
     return float(tekst.replace(",", "."))
 

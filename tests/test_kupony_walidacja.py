@@ -3,6 +3,7 @@
 Izolacja: place_coupon na atrapie połączenia (zero Neona), manual/ranking/user_stats
 na plikowej SQLite z adapterem zgodnym z utils.db._Conn. Zero Telegrama.
 """
+from datetime import date
 import logging
 import sqlite3
 
@@ -61,13 +62,16 @@ def fake(monkeypatch):
     return f
 
 
+_DZIS = date.today().isoformat()
+
+
 def _sel(odds: float = 1.05) -> SelectionItem:
     return SelectionItem(match_id="1", home="A", away="B", tip="1", odds=odds, win_prob=60)
 
 
 def _place(**kw):
     dane = {"selections": [_sel()], "total_odds": 1.05, "stake_pln": 10.0,
-            "match_date": "2026-08-02"}
+            "match_date": _DZIS}
     dane.update(kw)
     return place_coupon(PlaceCouponRequest(**dane), user_id=1)
 
@@ -139,11 +143,11 @@ def test_place_zla_data_422(fake, data):
     assert _kod(exc) == 422
 
 
-@pytest.mark.parametrize("data", ["2026-08-02", "2026-08-02T18:30:00", "2026-08-02 18:30:00"])
-def test_place_poprawna_data_ok(fake, data):
-    res = _place(match_date=data)
+@pytest.mark.parametrize("sufiks", ["", "T18:30:00", " 18:30:00"])
+def test_place_poprawna_data_ok(fake, sufiks):
+    res = _place(match_date=_DZIS + sufiks)
     assert res["ok"] is True
-    assert fake.inserty[0][8] == "2026-08-02"
+    assert fake.inserty[0][8] == _DZIS
 
 
 def test_place_poprawny_kupon_przechodzi(fake):
