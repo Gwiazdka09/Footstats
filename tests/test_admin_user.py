@@ -44,3 +44,35 @@ def test_resolve_admin_fallback_on_db_connect_error(monkeypatch):
 
     monkeypatch.setattr(db, "connect", _boom)
     assert resolve_admin_user_id(fallback=1) == 1
+
+
+def test_fallback_po_bledzie_db_nie_jest_cache_owany():
+    """G-du-7: fallback po błędzie DB nie może zostać zapamiętany na stałe."""
+    from unittest.mock import MagicMock, patch
+
+    import psycopg2
+
+    from footstats.utils.admin_user import (
+        clear_admin_user_cache,
+        clear_system_user_cache,
+        resolve_admin_user_id,
+        resolve_system_user_id,
+    )
+
+    clear_admin_user_cache()
+    clear_system_user_cache()
+    ok = MagicMock()
+    ok.__enter__.return_value.execute.return_value.fetchone.return_value = {"id": 42}
+    with patch("footstats.utils.db.connect",
+               side_effect=[psycopg2.OperationalError("padla"), ok, ok]):
+        assert resolve_admin_user_id() == 1       # fallback po błędzie
+        assert resolve_admin_user_id() == 42      # kolejna próba trafia do DB
+        assert resolve_admin_user_id() == 42      # sukces jest już w cache
+    clear_admin_user_cache()
+    clear_system_user_cache()
+    with patch("footstats.utils.db.connect",
+               side_effect=[psycopg2.OperationalError("padla"), ok]):
+        assert resolve_system_user_id() is None
+        assert resolve_system_user_id() == 42
+    clear_admin_user_cache()
+    clear_system_user_cache()
