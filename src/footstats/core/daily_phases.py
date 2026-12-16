@@ -165,6 +165,9 @@ def _apply_national_lambda(wyniki: list) -> None:
                 w[key] = round(wt * nat[key] + (1 - wt) * (w.get(key) or 0), 1)
             w["lambda_h"], w["lambda_a"] = nat["lambda_h"], nat["lambda_a"]
             w["national_lambda"] = True
+            # Ramiona z quick_picks nie odtwarzają już tej predykcji (nadpisana
+            # wyżej) — NULL, żeby mecz nie wszedł do kontrfaktycznego doboru wagi.
+            w["arm_poisson"] = w["arm_rynek"] = w["ensemble_w_rynek"] = None
             _synchronizuj_pred(w)
         except (KeyError, TypeError, ValueError) as e:
             log.debug("national_lambda skip (%s): %s", w.get("gospodarz"), e)

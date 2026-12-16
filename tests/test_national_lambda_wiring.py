@@ -36,3 +36,31 @@ def test_one_team_missing_stats_skips(monkeypatch):
     w = {"gospodarz": "Brazil", "goscie": "Unknown FC", "pw": 50.0, "pr": 25.0, "pp": 25.0}
     daily_phases._apply_national_lambda([w])
     assert "national_lambda" not in w
+
+
+def test_national_match_zeruje_ramiona_model_log(monkeypatch):
+    """Lambda kadr nadpisuje pw/pr/pp PO zapisaniu ramion w quick_picks, więc
+    ramiona nie odtwarzają już zalogowanej predykcji. Takiego meczu nie wolno
+    brać do kontrfaktycznego doboru wagi rynku — ramiona idą do NULL."""
+    monkeypatch.setattr(
+        player_db, "team_attack_defense",
+        lambda team, season, db_path=None: {"France": (3.33, 0.67),
+                                             "Egypt": (1.67, 1.0)}.get(team))
+    w = {"gospodarz": "France", "goscie": "Egypt",
+         "pw": 40.0, "pr": 30.0, "pp": 30.0, "o25": 50.0, "bt": 50.0,
+         "arm_poisson": {"pw": 50.0}, "arm_rynek": {"pw": 40.0},
+         "ensemble_w_rynek": 0.7}
+    daily_phases._apply_national_lambda([w])
+    assert w["arm_poisson"] is None
+    assert w["arm_rynek"] is None
+    assert w["ensemble_w_rynek"] is None
+
+
+def test_club_match_zachowuje_ramiona(monkeypatch):
+    monkeypatch.setattr(player_db, "team_attack_defense",
+                        lambda team, season, db_path=None: None)
+    w = {"gospodarz": "Arsenal", "goscie": "Chelsea", "pw": 45.0, "pr": 27.0,
+         "pp": 28.0, "arm_poisson": {"pw": 50.0}, "ensemble_w_rynek": 0.7}
+    daily_phases._apply_national_lambda([w])
+    assert w["arm_poisson"] == {"pw": 50.0}
+    assert w["ensemble_w_rynek"] == 0.7
