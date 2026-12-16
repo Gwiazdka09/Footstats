@@ -7,7 +7,9 @@ import logging
 import os
 import requests
 from dotenv import load_dotenv
-from tenacity import RetryError, retry, stop_after_attempt, wait_exponential
+from tenacity import (
+    RetryError, retry, retry_if_exception, stop_after_attempt, wait_exponential,
+)
 from footstats.core.circuit_breaker import groq_circuit, ollama_circuit
 from footstats.core.exceptions import FootStatsCircuitOpenError
 
@@ -123,7 +125,6 @@ def _ollama_available() -> bool:
         return False
 
 
-@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=8))
 def parametry_modelu() -> dict:
     """
     Parametry wywołania Groqa zależne od WYBRANEGO modelu, w jednym miejscu.
@@ -150,6 +151,20 @@ def parametry_modelu() -> dict:
     return parametry
 
 
+def _to_413(e: BaseException) -> bool:
+    """413 (prompt za duzy) — retry nic nie da, obsluguje to `_groq` skracajac prompt."""
+    err_str = str(e).lower()
+    return "413" in err_str or "request too large" in err_str
+
+
+# Retry na realnym I/O (wczesniej wisial na czystej `parametry_modelu`).
+# reraise=True: `_groq` dostaje oryginalny wyjatek, nie RetryError.
+@retry(
+    stop=stop_after_attempt(3),
+    wait=wait_exponential(multiplier=1, min=1, max=8),
+    retry=retry_if_exception(lambda e: not _to_413(e)),
+    reraise=True,
+)
 def _groq_call_impl(klucz: str, prompt: str, max_tokens: int) -> str:
     """Inner Groq call with exponential backoff retry. Raises on failure."""
     import groq as groq_lib
@@ -361,7 +376,7 @@ def _groq(prompt: str, max_tokens: int = 600, _proba_ponowna: bool = False) -> s
         return None
     except Exception as e:  # noqa: BLE001 — Groq SDK raises varied types incl. APIStatusError
         err_str = str(e).lower()
-        if "413" in err_str or "request too large" in err_str:
+        if _to_413(e):
             # Szacunek tokenów jest zgrubny z definicji — tokenizera Groqa nie
             # mamy lokalnie. Zamiast ufać własnej arytmetyce, bierzemy odpowiedź
             # od źródła prawdy: skoro odmówił, tniemy o połowę i próbujemy raz.
