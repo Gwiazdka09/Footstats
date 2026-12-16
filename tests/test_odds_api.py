@@ -15,6 +15,7 @@ from footstats.scrapers.odds_api import (
     OddsAPIClient,
     dolacz_kursy_odds_api,
     mapuj_wydarzenie,
+    sport_key_dla_ligi,
 )
 
 # ── kształt realnej odpowiedzi /v4/sports/{sport}/odds ──────────────────────
@@ -239,3 +240,38 @@ def test_licznik_uzupelnionych_liczy_tylko_realne_wypelnienia():
     n = dolacz_kursy_odds_api(wyniki, sport_keys=["soccer_epl"], klient=klient)
     assert n == 1
     assert wyniki[0]["odds"] == pelne
+
+
+@pytest.mark.parametrize("liga,oczekiwany", [
+    ("Premier League", "soccer_epl"),
+    ("ENG-Premier League", "soccer_epl"),
+    ("Primera Division", "soccer_spain_la_liga"),
+    ("ESP-La Liga", "soccer_spain_la_liga"),
+    ("Serie A", "soccer_italy_serie_a"),
+    ("ITA-Serie A", "soccer_italy_serie_a"),
+    ("Bundesliga", "soccer_germany_bundesliga"),
+    ("GER-Bundesliga", "soccer_germany_bundesliga"),
+    ("ENG-Championship", "soccer_efl_champ"),
+    ("Championship", "soccer_efl_champ"),
+    ("UEFA Champions League", "soccer_uefa_champs_league"),
+    ("  premier league ", "soccer_epl"),
+])
+def test_sport_key_dokladne_nazwy_lig(liga, oczekiwany):
+    assert sport_key_dla_ligi(liga) == oczekiwany
+
+
+@pytest.mark.parametrize("liga", [
+    "Brazil Serie A",
+    "Serie A Brazil",
+    "Austrian Bundesliga",
+    "AUT-Bundesliga",
+    "GER-2. Bundesliga",
+    "2. Bundesliga",
+    "Scottish Championship",
+    "Scottish Premiership",
+    "ITA-Serie B",
+    "Premier League 2",
+    "",
+])
+def test_sport_key_nie_lapie_innych_lig_po_podciagu(liga):
+    assert sport_key_dla_ligi(liga) is None

@@ -50,18 +50,28 @@ SPORT_KEYS: dict[str, str] = {
     "championship": "soccer_efl_champ",
     "champions league": "soccer_uefa_champs_league",
     "europa league": "soccer_uefa_europa_league",
+    # Warianty z prefiksem kraju (format `ENG-Premier League` z danych historycznych).
+    # Prefiks MUSI być jawny: "AUT-Bundesliga" to nie niemiecka Bundesliga.
+    "eng-premier league": "soccer_epl",
+    "esp-la liga": "soccer_spain_la_liga",
+    "ita-serie a": "soccer_italy_serie_a",
+    "ger-bundesliga": "soccer_germany_bundesliga",
+    "fra-ligue 1": "soccer_france_ligue_one",
+    "ned-eredivisie": "soccer_netherlands_eredivisie",
+    "por-primeira liga": "soccer_portugal_primeira_liga",
+    "pol-ekstraklasa": "soccer_poland_ekstraklasa",
+    "eng-championship": "soccer_efl_champ",
+    "uefa champions league": "soccer_uefa_champs_league",
+    "uefa europa league": "soccer_uefa_europa_league",
 }
 
 
 def sport_key_dla_ligi(liga: str) -> str | None:
     """Nazwa ligi (dowolne źródło) → sport_key The Odds API. None gdy nieznana."""
-    nazwa = (liga or "").strip().lower()
-    if not nazwa:
-        return None
-    for wzorzec, key in SPORT_KEYS.items():
-        if wzorzec in nazwa:
-            return key
-    return None
+    # Dokładna równość po normalizacji — podciąg łapał "Brazil Serie A",
+    # "2. Bundesliga", "Scottish Championship" jako ligi z klucza nadrzędnego.
+    nazwa = " ".join((liga or "").lower().split())
+    return SPORT_KEYS.get(nazwa)
 
 
 class OddsAPIClient:
