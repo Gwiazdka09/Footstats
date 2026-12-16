@@ -138,7 +138,8 @@ def test_liga_spoza_sledzonych_pomijana():
 
 # ── _fixture_to_result ──────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("status", ["FT", "AET", "PEN"])
+# AET/PEN (wynik 90 min z score.fulltime): tests/test_wynik_90min_aet_pen.py
+@pytest.mark.parametrize("status", ["FT"])
 def test_mecz_zakonczony_zwraca_wynik(status):
     wynik = ru._fixture_to_result(_fixture(status=status, hg=3, ag=1))
     assert wynik is not None

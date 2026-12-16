@@ -3,6 +3,7 @@ user_id=1 domyślnie (daily_agent / system). API routes przekazują real user_id
 """
 
 import json
+from functools import cache
 from footstats.utils.db import connect as _connect
 
 # Statusy kuponu
@@ -38,8 +39,14 @@ def _exec(fn):
         return fn(conn)
 
 
+@cache
 def init_coupon_tables() -> None:
-    """Tworzy tabele coupons i migruje predictions. Bezpieczne wielokrotne wywołanie."""
+    """Tworzy tabele coupons i migruje predictions. Bezpieczne wielokrotne wywołanie.
+
+    RAZ na proces: `ALTER TABLE` bierze wyłączną blokadę `predictions` nawet wtedy,
+    gdy kolumna istnieje, a funkcję woła każdy zapis i odczyt kuponu. Po wyjątku
+    `cache` niczego nie zapamiętuje, więc następne wywołanie próbuje ponownie.
+    """
     def _fn(conn):
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS coupons (

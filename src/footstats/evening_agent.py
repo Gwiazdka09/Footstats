@@ -36,7 +36,7 @@ from footstats.core.coupon_tracker import (
     STATUS_ACTIVE,
 )
 from footstats.core.backtest import init_db, update_result
-from footstats.utils.betting import oblicz_tip_correct
+from footstats.utils.betting import gole_90min_z_fixture, oblicz_tip_correct
 from footstats.core.bankroll import credit_win
 
 import logging
@@ -66,10 +66,11 @@ def _wynik_z_fixture(fixture: dict) -> tuple[str, str, str] | None:
     teams = fixture.get("teams", {})
     home = teams.get("home", {}).get("name", "")
     away = teams.get("away", {}).get("name", "")
-    goals = fixture.get("goals", {})
-    hg, ag = goals.get("home"), goals.get("away")
-    if hg is None or ag is None:
+    # AET/PEN: `goals` to wynik po dogrywce — rozliczamy 90 minutami (score.fulltime).
+    gole = gole_90min_z_fixture(fixture)
+    if gole is None:
         return None
+    hg, ag = gole
     wynik = f"{hg}-{ag}"
     halftime = fixture.get("score", {}).get("halftime", {})
     ht_h, ht_a = halftime.get("home"), halftime.get("away")
@@ -463,8 +464,8 @@ def run_evening_agent(date_str: str | None = None) -> dict:
     try:
         from footstats.db.migrations import run_migrations
         run_migrations()
-    except (OSError, ValueError, RuntimeError, ImportError) as e:
-        log.warning("Migracje pominięte przy starcie evening: %s", e)
+    except (OSError, ValueError, RuntimeError, ImportError, psycopg2.Error) as e:
+        log.error("Migracje pominięte przy starcie evening: %s", e)
 
     # Rozlicz WSZYSTKIE pending predykcje (nie tylko nogi kuponów) — standalone typy
     # Groq + System paper-trading. Bez tego predictions.tip_correct nie rośnie i
@@ -575,6 +576,9 @@ def run_evening_agent(date_str: str | None = None) -> dict:
                         record_closing_odds(pred_id, closing)
                     except (ImportError, ValueError, KeyError, OSError) as e:
                         log.debug("CLV dla predykcji %s nieustalone: %s", pred_id, e)
+                    except psycopg2.Error as e:
+                        # CLV to pomiar — awaria zapisu nie może zatrzymać rozliczania kuponów.
+                        log.warning("CLV dla predykcji %s niezapisane: %s", pred_id, e)
 
         # Zapisz per-leg wyniki do DB — tylko gdy cokolwiek się zmieniło
         if zmieniona:

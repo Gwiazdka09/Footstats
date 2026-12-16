@@ -10,6 +10,7 @@ import logging
 
 from footstats.scrapers.api_football import APIFootball
 from footstats.scrapers.sources.base import MatchData
+from footstats.utils.betting import gole_90min_z_fixture
 from footstats.utils.helpers import _s
 
 log = logging.getLogger(__name__)
@@ -81,10 +82,9 @@ class APIFootballSource:
             "scheduled" if status_short in ("NS", "TBD") else "unknown"
         )
 
-        goals = fixture.get("goals", {})
-        ft_home, ft_away = goals.get("home"), goals.get("away")
-        if not zakonczony or ft_home is None or ft_away is None:
-            ft_home = ft_away = None
+        # AET/PEN: `goals` to wynik po dogrywce — bierzemy 90 minut (score.fulltime).
+        gole = gole_90min_z_fixture(fixture) if zakonczony else None
+        ft_home, ft_away = gole if gole is not None else (None, None)
 
         halftime = fixture.get("score", {}).get("halftime", {})
         ht_home, ht_away = halftime.get("home"), halftime.get("away")

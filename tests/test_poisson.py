@@ -132,3 +132,19 @@ def test_predict_match_use_xg_flag_disables_now_based_xg(df_mecze_fixture):
     pred_again = predict_match(g, a, df_mecze_fixture, use_xg=False, use_calibration=False)
     assert pred_xg_off["lambda_g"] == pred_again["lambda_g"]
     assert pred_xg_off["lambda_a"] == pred_again["lambda_a"]
+
+
+def test_predict_match_domyslnie_ignoruje_cache_xg(df_mecze_fixture, monkeypatch):
+    """Niezwalidowany blend 20% xG nie moze wlaczyc sie przypadkiem przez cache na dysku."""
+    from footstats.scrapers import understat_xg
+
+    monkeypatch.setattr(
+        understat_xg, "_cache_get",
+        lambda slug, season: {"xg_for_avg": 3.5, "xga_avg": 0.4},
+    )
+    bez = predict_match("Alfa", "Beta", df_mecze_fixture, use_xg=False, use_calibration=False)
+    domyslnie = predict_match("Alfa", "Beta", df_mecze_fixture, use_calibration=False)
+    z_xg = predict_match("Alfa", "Beta", df_mecze_fixture, use_xg=True, use_calibration=False)
+    assert domyslnie["lambda_g"] == bez["lambda_g"]
+    assert domyslnie["lambda_a"] == bez["lambda_a"]
+    assert z_xg["lambda_g"] != bez["lambda_g"]   # xG nadal dziala po jawnym wlaczeniu

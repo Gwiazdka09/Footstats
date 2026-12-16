@@ -419,6 +419,27 @@ def test_blad_ai_liczony_jako_error_i_nie_przerywa_petli(db, monkeypatch):
     assert stats["analyzed"] == 1, "petla przerwala sie po pierwszym bledzie"
 
 
+def test_runtime_error_z_zapytaj_ai_liczony_jako_error(db, monkeypatch):
+    """`zapytaj_ai` rzuca RuntimeError gdy Groq i Ollama zawioda — petla ma isc dalej."""
+    _dodaj_predykcje(db, team_home="Pierwszy")
+    _dodaj_predykcje(db, team_home="Drugi")
+
+    wolania = {"n": 0}
+
+    def _padajace(prompt: str, **kw) -> str:
+        wolania["n"] += 1
+        if wolania["n"] == 1:
+            raise RuntimeError("Brak dostepnego AI")
+        return "wniosek"
+
+    import footstats.ai.client as client
+    monkeypatch.setattr(client, "zapytaj_ai", _padajace)
+
+    stats = pma.analizuj_porazki(days_back=14)
+    assert stats["errors"] == 1
+    assert stats["analyzed"] == 1
+
+
 def test_awaria_embeddingu_nie_psuje_zapisu(db, monkeypatch):
     """Embedding to nice-to-have — jego blad nie moze zgubic wniosku."""
     def _wybuch(*a, **k):

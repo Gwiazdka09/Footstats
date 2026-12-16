@@ -102,7 +102,11 @@ def get_user_by_username(username: str) -> Optional[dict]:
 
 
 def get_user_by_email(email: str) -> Optional[dict]:
-    """Fetch active user from DB by e-mail. Returns dict with id, username, password_hash, is_admin or None."""
+    """Fetch active user from DB by e-mail. Returns dict with id, username, password_hash, is_admin or None.
+
+    Wielkość liter i spacje na brzegach nie mają znaczenia: telefon sam wpisuje
+    `Jan@...`, a rejestracja zapisuje adres małymi literami.
+    """
     from footstats.utils.db import connect
 
     with connect() as conn:
@@ -110,8 +114,8 @@ def get_user_by_email(email: str) -> Optional[dict]:
             "SELECT id, username, password_hash, is_admin,"
             " COALESCE(token_version, 0) AS token_version,"
             " COALESCE(failed_attempts, 0) AS failed_attempts, locked_until FROM users"
-            " WHERE email = ? AND is_active = TRUE",
-            (email,),
+            " WHERE LOWER(email) = ? AND is_active = TRUE",
+            (email.strip().lower(),),
         ).fetchone()
     return dict(row) if row else None
 
@@ -575,6 +579,7 @@ class ForgotPasswordRequest(BaseModel):
     @field_validator("email")
     @classmethod
     def email_valid(cls, v: str) -> str:
+        v = v.strip().lower()
         if not _EMAIL_RE.match(v):
             raise ValueError("Nieprawidłowy e-mail")
         return v

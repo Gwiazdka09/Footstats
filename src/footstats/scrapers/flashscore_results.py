@@ -114,6 +114,18 @@ def get_match_result(
     log.debug("[FlashScore] Brak wyniku %s vs %s dla %s", home_team, away_team, match_date)
     return None
 
+def _czy_zakonczony(a_attrs: str) -> bool:
+    """Czy atrybuty linku wyniku mają klasę CSS `fin` (zakończony mecz mobi).
+
+    Sprawdzamy tokeny atrybutu `class`, nie podciąg całych atrybutów — inaczej
+    "finland", "infinite" czy `href="/match/fin/"` byłyby uznane za zakończone.
+    """
+    m = re.search(r"""class\s*=\s*(?:"([^"]*)"|'([^']*)')""", a_attrs)
+    if m is None:
+        return False
+    return "fin" in (m.group(1) or m.group(2) or "").split()
+
+
 def _parse_mobi_html(html: str, home: str, away: str) -> str | None:
     """
     Parsuje HTML z wersji mobi w poszukiwaniu meczu.
@@ -143,7 +155,7 @@ def _parse_mobi_html(html: str, home: str, away: str) -> str | None:
             # Live (minuta gry) / zaplanowane mają inną klasę → pomijamy. Bez tego
             # zwracaliśmy LIVE score jako końcowy → kupon rozliczany przedwcześnie
             # (#242: Norway-Senegal 0-0 @15min → BTTS=nie → cała akumulacja LOST błędnie).
-            if "fin" not in a_attrs:
+            if not _czy_zakonczony(a_attrs):
                 continue
             # Usuń tagi HTML (np. <img class="rcard-1"> przy kartkach/czerwonych kartkach)
             teams_raw = re.sub(r"<[^>]+>", "", m.group(1))
@@ -187,7 +199,7 @@ def _parse_mobi_html(html: str, home: str, away: str) -> str | None:
                 if total_score >= PROG_DOPASOWANIA_MECZU and total_score > best_score:
                     # FlashScore zwraca "1-0" (myślnik) lub "1:0" (dwukropek)
                     norm_score = score.replace(":", "-").strip()
-                    if norm_score not in ("-:-", "--") and re.match(r"^\d+-\d+", norm_score):
+                    if norm_score not in ("-:-", "--") and re.match(r"^\d+-\d+$", norm_score):
                         best_match = norm_score
                         best_score = total_score
 

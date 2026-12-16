@@ -160,3 +160,25 @@ def test_kropkowany_prefiks_nazwy_jest_sklejany(siec):
             ("Sønderjyske Fodbold", "0"), ("F.C. København", "2")),
     ]}
     assert EspnSource().fetch("2026-11-02")[0].away == "FC København"
+
+
+def test_dzien_z_trwajacym_meczem_nie_trafia_do_cache(siec, tmp_path):
+    siec["dni"]["20261103"] = {"events": [
+        _ev("1", "2026-11-03T17:45Z", "STATUS_FULL_TIME", ("A", "1"), ("B", "0")),
+        _ev("2", "2026-11-03T19:45Z", "STATUS_IN_PROGRESS", ("C", "0"), ("D", "0")),
+    ]}
+    EspnSource().fetch("2026-11-03")
+    assert not (tmp_path / "20261103.json").exists()
+    # kolejne wywolanie pyta siec ponownie (brak cache)
+    n = len(siec["wywolania"])
+    EspnSource().fetch("2026-11-03")
+    assert "20261103" in siec["wywolania"][n:]
+
+
+def test_dzien_z_samymi_zakonczonymi_trafia_do_cache(siec, tmp_path):
+    siec["dni"]["20261103"] = {"events": [
+        _ev("1", "2026-11-03T17:45Z", "STATUS_FULL_TIME", ("A", "1"), ("B", "0")),
+        _ev("2", "2026-11-03T19:45Z", "STATUS_FINAL_AET", ("C", "1"), ("D", "1")),
+    ]}
+    EspnSource().fetch("2026-11-03")
+    assert (tmp_path / "20261103.json").exists()
