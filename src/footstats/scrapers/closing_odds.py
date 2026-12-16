@@ -25,7 +25,7 @@ import io
 import logging
 
 from footstats.scrapers.sources.footballdata_source import KODY_LIG, FootballDataSource
-from footstats.utils.normalize import _norm_ascii
+from footstats.utils.normalize import PROG_DOPASOWANIA_MECZU, _norm_ascii, team_similarity
 
 log = logging.getLogger(__name__)
 
@@ -125,13 +125,13 @@ def kursy_zamkniecia(
     """
     Kursy zamknięcia dla konkretnego meczu. None gdy nie znaleziono.
 
-    Dopasowanie po `_norm_ascii` i WYŁĄCZNIE w tym samym kierunku (gospodarz musi
-    być gospodarzem) — odwrócony mecz to inne zdarzenie i zafałszowałby CLV.
-    Zawiera też dopasowanie po prefiksie, bo CSV używa krótkich nazw
-    ("Aston Villa" vs nasze "Aston Villa FC").
+    Dopasowanie przez `team_similarity` (aliasy, skróty) i WYŁĄCZNIE w tym samym
+    kierunku (gospodarz musi być gospodarzem) — odwrócony mecz to inne zdarzenie
+    i zafałszowałby CLV. CSV używa krótkich nazw ("Man United", "Ath Madrid",
+    "Nott'm Forest"), które samo porównanie prefiksów gubiło.
     """
-    cel_g, cel_a = _norm_ascii(gospodarz), _norm_ascii(goscie)
-    if not cel_g or not cel_a:
+    cel_g, cel_a = gospodarz, goscie
+    if not _norm_ascii(cel_g) or not _norm_ascii(cel_a):
         return None
 
     sezon = _sezon_z_daty(data)
@@ -147,8 +147,8 @@ def kursy_zamkniecia(
         for wiersz in wiersze:
             if _data_csv_na_iso(wiersz.get("Date", "")) != data:
                 continue
-            csv_g = _norm_ascii(wiersz.get("HomeTeam", "") or "")
-            csv_a = _norm_ascii(wiersz.get("AwayTeam", "") or "")
+            csv_g = wiersz.get("HomeTeam", "") or ""
+            csv_a = wiersz.get("AwayTeam", "") or ""
             if not _pasuje(csv_g, cel_g) or not _pasuje(csv_a, cel_a):
                 continue
             kursy = _kursy_z_wiersza(wiersz)
@@ -159,10 +159,10 @@ def kursy_zamkniecia(
 
 
 def _pasuje(z_csv: str, nasze: str) -> bool:
-    """Zgodność nazw: dokładna albo prefiksowa (CSV skraca — 'Aston Villa' vs '... FC')."""
-    if not z_csv or not nasze:
+    """Zgodność nazw przez wspólną normalizację (aliasy, skróty, rezerwy)."""
+    if not _norm_ascii(z_csv) or not _norm_ascii(nasze):
         return False
-    return z_csv == nasze or nasze.startswith(z_csv) or z_csv.startswith(nasze)
+    return team_similarity(z_csv, nasze) >= PROG_DOPASOWANIA_MECZU
 
 
 # Typ zakładu → klucz w słowniku z `kursy_zamkniecia`. Mapa jest CELOWO wąska:
