@@ -2,7 +2,7 @@ import logging
 
 import requests
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, timezone
 from statistics import median
 from footstats.utils.cache import (
     _af_cache_get, _af_cache_set, af_budget_status,
@@ -560,7 +560,9 @@ class APIFootball:
         Cache wyniku odbywa się na poziomie _get (jeden request /fixtures na
         dzień, reużywany dla wielu meczów tego samego dnia).
         """
-        dane = self._get("/fixtures", {"date": data[:10]})
+        # Jawna strefa + data w UTC — bez `timezone` AF zwraca dzień wg własnej strefy
+        # domyślnej, więc mecz tuż po północy lądował w złym dniu.
+        dane = self._get("/fixtures", {"date": _data_utc(data), "timezone": "UTC"})
         if not dane:
             return None
 
@@ -577,6 +579,21 @@ class APIFootball:
                 najlepszy_id, najlepszy_wynik = m.get("fixture", {}).get("id"), wynik
 
         return najlepszy_id
+
+
+def _data_utc(data: str) -> str:
+    """Data (YYYY-MM-DD) w UTC z wejścia: sama data lub ISO z czasem (z offsetem/'Z').
+
+    Wejście bez strefy traktujemy jako już-UTC. Nieparsowalne → pierwsze 10 znaków
+    (zachowanie sprzed zmiany), bo lepsze to niż rzucenie wyjątku w ścieżce kursów.
+    """
+    try:
+        dt = datetime.fromisoformat(str(data).replace("Z", "+00:00"))
+    except ValueError:
+        return str(data)[:10]
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc)
+    return dt.date().isoformat()
 
 
 def _parse_odd(raw: str | float | None) -> float | None:
