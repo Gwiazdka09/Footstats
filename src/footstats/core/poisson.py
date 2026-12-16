@@ -392,7 +392,7 @@ def predict_match(
     first_leg_g=None, first_leg_a=None,
     stage: str = "REGULAR_SEASON",
     klasyfikacja: dict = None,
-    use_xg: bool = True,
+    use_xg: bool = False,  # blend 20% xG niezwalidowany walk-forward → opt-in
     use_calibration: bool = True,
 ) -> dict | None:
     """

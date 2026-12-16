@@ -95,6 +95,7 @@ def _apply_injury_corrections(wyniki: list) -> None:
             bt = sum(mat[h][a] for h in range(1, n) for a in range(1, len(mat[h])))
             w["pw"], w["pr"], w["pp"] = round(pw * 100, 1), round(pr * 100, 1), round(pp * 100, 1)
             w["o25"], w["bt"] = round(o25 * 100, 1), round(bt * 100, 1)
+            _synchronizuj_pred(w)
             log.debug(
                 "%s vs %s: kontuzje λ %.2f→%.2f / %.2f→%.2f",
                 w.get("gospodarz"), w.get("goscie"), lh, lh_adj, la, la_adj,
@@ -110,6 +111,27 @@ _HOST_BOOST = 1.0       # NEUTRAL: host-boost 2× przeszacował gospodarzy (Mexi
                         # boiska WC efektywnie neutralne. Reaktywacja gdy dane pokażą edge.
 _WC_HOSTS = {normalize_team_name(t) for t in ("USA", "Mexico", "Canada",
                                               "United States", "Meksyk", "Kanada")}
+
+
+def _synchronizuj_pred(w: dict) -> None:
+    """Przepisuje pola płaskie pw/pr/pp/bt/o25 do w["pred"] (nowy dict, bez mutacji).
+
+    Korekty (kontuzje, kadry, sędzia) zmieniają tylko pola płaskie, a czytelnicy
+    w["pred"] (analyzer, RAG, longshot) widzieliby wartości sprzed korekty.
+    Brak pred → nic nie robi (nie tworzymy pustego schematu).
+    """
+    pred = w.get("pred")
+    if not isinstance(pred, dict) or not pred:
+        return
+    mapa = {"pw": "p_wygrana", "pr": "p_remis", "pp": "p_przegrana",
+            "bt": "btts", "o25": "over25"}
+    nowy = dict(pred)
+    for flat, klucz in mapa.items():
+        if w.get(flat) is not None:
+            nowy[klucz] = w[flat]
+    if w.get("o25") is not None:
+        nowy["under25"] = round(100.0 - w["o25"], 1)
+    w["pred"] = nowy
 
 
 def _apply_national_lambda(wyniki: list) -> None:
@@ -143,6 +165,7 @@ def _apply_national_lambda(wyniki: list) -> None:
                 w[key] = round(wt * nat[key] + (1 - wt) * (w.get(key) or 0), 1)
             w["lambda_h"], w["lambda_a"] = nat["lambda_h"], nat["lambda_a"]
             w["national_lambda"] = True
+            _synchronizuj_pred(w)
         except (KeyError, TypeError, ValueError) as e:
             log.debug("national_lambda skip (%s): %s", w.get("gospodarz"), e)
 

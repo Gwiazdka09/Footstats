@@ -71,6 +71,19 @@ def test_weryfikacja_stempluje_date_z_dopasowanego_meczu():
     assert wynik["kurs"] == 1.85
 
 
+def test_weryfikacja_nie_siega_do_cache_betexplorer():
+    """Martwa galaz arbitrazu (klucze odds_1/x/2 nigdy nie pasowaly do home/draw/away)
+    nie moze wrocic: kurs zostaje z Bzzoiro, a cache BetExplorera nie jest czytany."""
+    wpis = {"odds": {"home": 1.85}, "gospodarz": "Legia", "goscie": "Wisła",
+            "liga": "PL", "pred": {}, "data": "2026-08-20"}
+    z = {"mecz": "Legia vs Wisła", "typ": "1", "kurs": 1.5}
+    with patch("footstats.daily_agent._znajdz_mecz", return_value=wpis), \
+         patch("footstats.scrapers.kursy.najlepszy_kurs_z_cache") as be:
+        wynik = _weryfikuj_noge(z, {}, [])
+    assert wynik["kurs"] == 1.85
+    be.assert_not_called()
+
+
 # ── uzgodnienie ────────────────────────────────────────────────────────────
 
 def test_uzgodnienie_wola_baze_z_ocalalymi_nogami():
