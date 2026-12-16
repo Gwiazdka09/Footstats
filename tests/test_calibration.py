@@ -1,5 +1,6 @@
 """Testy jednostkowe modułu calibration (Etap 6) — SQLite mock."""
 import sqlite3
+import psycopg2
 import pytest
 
 from footstats.core.calibration import (
@@ -145,3 +146,22 @@ def test_summary_fields(tmp_db):
     assert s["n"] == 10
     assert s["won"] == 7
     assert s["hit_rate"] == pytest.approx(0.7, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    "blad",
+    [psycopg2.OperationalError("down"), sqlite3.OperationalError("down")],
+)
+def test_awaria_bazy_daje_neutralny_mnoznik_i_ostrzezenie(monkeypatch, caplog, blad):
+    """Awaria bazy (psycopg2/sqlite3) nie przerywa kroku Kelly'ego — mnożnik neutralny."""
+    from footstats.core import calibration
+
+    def _raise():
+        raise blad
+
+    monkeypatch.setattr(calibration, "_connect", _raise)
+    with caplog.at_level("WARNING", logger="footstats.core.calibration"):
+        assert calibration.get_stake_multiplier() == calibration.MULTIPLIER_NEUTRAL
+        assert calibration._last_coupon_statuses(3) == []
+        assert calibration.calibration_summary()["multiplier"] == calibration.MULTIPLIER_NEUTRAL
+    assert any("brak dostępu do bazy" in r.getMessage() for r in caplog.records)
