@@ -156,6 +156,12 @@ def powod_nierozliczalny(actual_result) -> str | None:
     return None
 
 
+_PREFIKS_NIE_TOTAL = re.compile(
+    r"^(1|2|X|GOSPODARZ|GOŚĆ|GOSC|GOŚCIE|GOSCIE|KARTKI|KARTKA|ROŻNE|ROZNE|RZUTY|"
+    r"CORNERS?|CARDS?)\b"
+)
+
+
 def oblicz_tip_correct(ai_tip: str, actual_result,
                        statystyki: dict | None = None) -> int | None:
     """
@@ -298,7 +304,9 @@ def oblicz_tip_correct(ai_tip: str, actual_result,
         return 1 if match_result in ("1", "2") else 0
 
     # Gole drużyny: "1 OVER 0.5" = gospodarz strzeli >0.5 (1+) goli, "2 UNDER 1.5" = gość <1.5 itd.
-    team_goals = re.match(rf"^(1|2)\s+(OVER|UNDER)\s+({_LICZBA})$", tip)
+    # Sufiks "(Szansa: 72%)" doklejany przez bet_builder jest odcinany przed dopasowaniem.
+    tip_bez_nawiasu = re.sub(r"\(.*?\)", "", tip).strip()
+    team_goals = re.match(rf"^(1|2)\s+(OVER|UNDER)\s+({_LICZBA})$", tip_bez_nawiasu)
     if team_goals:
         if home_g is None or away_g is None:
             return None
@@ -319,7 +327,6 @@ def oblicz_tip_correct(ai_tip: str, actual_result,
     # "strzeli 0.5+" = WIECEJ NIZ 0.5 gola, czyli co najmniej jeden — identycznie
     # jak "OVER 0.5". Zapis z plusem to konwencja bukmacherska.
     # Sufiks "(Szansa: 78%)" doklejany przez bet_builder jest odcinany.
-    tip_bez_nawiasu = re.sub(r"\(.*?\)", "", tip).strip()
     team_pl = re.match(
         rf"^(GOSPODARZ|GOŚCIE|GOSCIE|GOŚĆ|GOSC)\s+STRZEL\w*\s+({_LICZBA})\+?$",
         tip_bez_nawiasu,
@@ -333,7 +340,10 @@ def oblicz_tip_correct(ai_tip: str, actual_result,
 
     # Gole druzyny nazwane (BetBuilder): "GOSPODARZ OVER 0.5" / "GOŚĆ OVER 1.5".
     # MUSI byc przed generycznym Over/Under (ten liczy TOTAL, nie gole druzyny).
-    team_named = re.match(rf"^(GOSPODARZ|GOŚĆ|GOSC)\s+(OVER|UNDER)\s+({_LICZBA})$", tip)
+    team_named = re.match(
+        rf"^(GOSPODARZ|GOŚĆ|GOSC|GOŚCIE|GOSCIE)\s+(OVER|UNDER)\s+({_LICZBA})$",
+        tip_bez_nawiasu,
+    )
     if team_named:
         if home_g is None or away_g is None:
             return None
@@ -344,7 +354,10 @@ def oblicz_tip_correct(ai_tip: str, actual_result,
             return 1 if goals > val else 0
         return 1 if goals < val else 0
 
-    # Over/Under
+    # Over/Under (total goli). Tip z prefiksem strony/druzyny albo nieznanego rynku
+    # (kartki, rozne) NIE jest totalem goli — nierozliczalny zamiast blednie rozliczony.
+    if ("OVER" in tip or "UNDER" in tip) and _PREFIKS_NIE_TOTAL.match(tip_bez_nawiasu):
+        return None
     if "OVER" in tip or "UNDER" in tip:
         if total_goals is None: return None
         try:

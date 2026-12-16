@@ -97,6 +97,20 @@ def _mark_sent(h: str) -> None:
     )
 
 
+def opisz_blad_bez_tokena(e: Exception, token: str | None = None) -> str:
+    """Opis wyjątku do logu z zamaskowanym tokenem bota.
+
+    Wyjątki `requests` zawierają pełny URL `/bot<TOKEN>/sendMessage` — logowanie
+    `%s` wycieka token do logów (Cloud Logging).
+    """
+    if token is None:
+        token = _get_credentials()[0]
+    opis = str(e)
+    if token:
+        opis = opis.replace(token, "***")
+    return f"{type(e).__name__}: {opis}"
+
+
 def _get_credentials() -> tuple[str, str]:
     token   = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
@@ -161,7 +175,7 @@ def _send(text: str, parse_mode: str = "HTML", chat_id: str | None = None) -> bo
             return r2.ok
         return False
     except requests.RequestException as e:
-        log.warning("Telegram _send: błąd sieci: %s", e)
+        log.warning("Telegram _send: błąd sieci: %s", opisz_blad_bez_tokena(e, token))
         return False
 
 

@@ -58,6 +58,9 @@ class BezpiecznyHTTP:
                     return dane
 
                 elif r.status_code == 429:
+                    if prob >= retries:
+                        logger.warning("429 Rate Limit: %s | brak kolejnych prób", url)
+                        return None
                     czekaj = 62
                     logger.warning("429 Rate Limit: %s | czekam %ds...", url, czekaj)
                     time.sleep(czekaj)

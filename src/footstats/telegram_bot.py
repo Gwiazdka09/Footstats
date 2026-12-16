@@ -25,6 +25,8 @@ from datetime import datetime
 import requests
 from dotenv import load_dotenv
 
+from footstats.utils.telegram_notify import opisz_blad_bez_tokena
+
 load_dotenv()
 
 logger = logging.getLogger(__name__)
@@ -53,7 +55,8 @@ def _get_updates(offset: int | None = None) -> list[dict]:
         )
         data = r.json()
         return data.get("result", []) if data.get("ok") else []
-    except (requests.RequestException, ValueError):
+    except (requests.RequestException, ValueError) as e:
+        logger.warning("Telegram getUpdates failed: %s", opisz_blad_bez_tokena(e, _token()))
         return []
 
 
@@ -69,7 +72,7 @@ def _reply(chat_id: int | str, text: str) -> None:
             timeout=10,
         )
     except requests.RequestException as e:
-        logger.warning("Telegram reply failed: %s", e)
+        logger.warning("Telegram reply failed: %s", opisz_blad_bez_tokena(e, _token()))
 
 
 # ── Command handlers ──────────────────────────────────────────────────────────
