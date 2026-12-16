@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from footstats.api.auth import require_auth
-from footstats.core.response_cache import cached_response
+from footstats.core.response_cache import cached_response, clear_response_cache
 from footstats.utils.db import connect as _connect
 
 router = APIRouter(prefix="/api", tags=["settings"])
@@ -80,4 +80,5 @@ def update_settings(data: SettingsUpdate, user_id: int = Depends(require_auth)):
                 " DO UPDATE SET value=EXCLUDED.value, updated_at=EXCLUDED.updated_at",
                 (user_id, key, val),
             )
+    clear_response_cache()
     return {"ok": True, "updated": list(updates.keys())}

@@ -149,7 +149,8 @@ class TestCachedResponse:
 
             response = await endpoint(req)
             assert "Cache-Control" in response.headers
-            assert "max-age=" in response.headers["Cache-Control"]
+            # Cache trzyma tylko serwer: przeglądarka nie rozróżnia kont pod tym samym adresem.
+            assert response.headers["Cache-Control"] == "private, no-store"
 
         asyncio.run(run())
 
