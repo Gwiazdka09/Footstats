@@ -199,10 +199,30 @@ def _strip_diacritics(s: str) -> str:
     return "".join(c for c in nfkd if not unicodedata.combining(c))
 
 
+# Prefiksy, które są jednocześnie NAZWĄ klubu ("Sporting", "TPS"). Zdejmujemy je
+# tylko, gdy po nich zostaje jakiś token — samotne zostają sobą. Inaczej dwie
+# różne jednowyrazowe nazwy normalizowały się do "" i były równe (1.0).
+_PREFIKSY_TOZSAMOSCI = {"tps", "atletico", "sporting", "deportivo"}
+
+# Pary kluczy ZNORMALIZOWANYCH (po aliasach) z jednego miasta, które po zdjęciu
+# prefiksu dzielą token miasta i dostawały 0.76-0.80 (powyżej progów rozliczeń
+# 0.60/0.70). Jawna lista, nie heurystyka; nie zmienia wyników normalize_team_name.
+_RYWALE_TEGO_SAMEGO_MIASTA = frozenset({
+    frozenset({"ath madrid", "real madrid"}),
+    frozenset({"atl madrid", "real madrid"}),
+    frozenset({"atletico madrid", "real madrid"}),
+    frozenset({"turku", "inter turku"}),
+    frozenset({"turun palloseura", "inter turku"}),
+    frozenset({"tps turku", "inter turku"}),
+})
+
+
 def _remove_prefixes_suffixes(tokens: list[str]) -> list[str]:
     """Usuwa znane prefiksy z początku i sufiksy z końca listy tokenów."""
     # Prefiks: usuń wszystkie pasujące tokeny z przodu
     while tokens and tokens[0] in _PREFIXES:
+        if tokens[0] in _PREFIKSY_TOZSAMOSCI and len(tokens) == 1:
+            break
         tokens = tokens[1:]
     # Sufiks: usuń jeden pasujący token z końca (tylko jeden, żeby nie przegiąć)
     if tokens and tokens[-1] in _SUFFIXES and len(tokens) > 1:
@@ -445,6 +465,10 @@ def team_similarity(a: str, b: str) -> float:
     # przy `_znaczace`). Przy progu rozliczen 0.6 obcieta nazwa w kuponie
     # dopasowalaby sie do pierwszego lepszego meczu z listy.
     if not na or not nb:
+        return 0.0
+
+    # Znane derby z jednego miasta (patrz `_RYWALE_TEGO_SAMEGO_MIASTA`).
+    if frozenset({na, nb}) in _RYWALE_TEGO_SAMEGO_MIASTA:
         return 0.0
 
     # Ta sama baza + RÓŻNE człony odróżniające = różne kluby.
