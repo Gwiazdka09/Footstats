@@ -260,6 +260,29 @@ def test_run_evening_agent_marks_coupon_won(sample_fixture_psg_lyon):
     assert len(get_active_coupons()) == 0
 
 
+def test_awaria_zapisu_clv_nie_zatrzymuje_rozliczania(sample_fixture_psg_lyon):
+    import psycopg2
+    from footstats.core.coupon_tracker import save_coupon
+    from footstats.evening_agent import run_evening_agent
+
+    legs = [{"gospodarz": "PSG", "goscie": "Lyon", "typ": "1", "kurs": 1.45, "prediction_id": 5}]
+    save_coupon("final", "A", legs, total_odds=1.45, stake_pln=10.0)
+
+    with patch("footstats.evening_agent._fetch_results_today",
+               return_value=[sample_fixture_psg_lyon]), \
+         patch("footstats.evening_agent._kurs_zamkniecia_nogi", return_value=1.4), \
+         patch("footstats.evening_agent.update_result"), \
+         patch("footstats.core.clv_tracker.record_closing_odds",
+               side_effect=psycopg2.OperationalError("lock timeout")) as zapis, \
+         patch("footstats.core.clv_zalegle.uzupelnij_clv_zaleglych", return_value=(0, 0)), \
+         patch("footstats.evening_agent._send_telegram_summary"), \
+         patch.dict("os.environ", {"APISPORTS_KEY": "test_key"}):
+        summary = run_evening_agent("2026-04-09")
+
+    zapis.assert_called_once()
+    assert summary["won"] == 1
+
+
 def test_run_evening_agent_marks_coupon_lost(sample_fixture_psg_lyon):
     from footstats.core.coupon_tracker import save_coupon
     from footstats.evening_agent import run_evening_agent

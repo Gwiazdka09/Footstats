@@ -53,3 +53,25 @@ def test_domyslnie_dalej_pisze_do_data_next_final(monkeypatch):
     _zapisz_next_final_txt([{"kickoff": "2026-06-26T18:00:00"}])
 
     assert zapisane.get("cel") == _PRAWDZIWY
+
+
+def test_mieszane_formaty_wygrywa_najwczesniejszy_mecz(tmp_path):
+    """Gołe "20:45" nie może wygrywać z pełnym dzisiejszym kickoffem 18:00
+    tylko dlatego, że parsuje się do roku 1900."""
+    from datetime import date
+
+    wyniki = [
+        {"godzina": "20:45"},
+        {"kickoff": f"{date.today().isoformat()}T18:00:00"},
+    ]
+    assert _run_and_read(wyniki, tmp_path) == "16:50"
+
+
+def test_jeden_mecz_dodaje_najwyzej_jeden_czas(tmp_path):
+    """Po pierwszym polu z poprawną godziną kolejne pola tego meczu są pomijane
+    (mecz z kickoff 20:00 i starszym polem 'time' 10:00 liczy się od 20:00)."""
+    from datetime import date
+
+    dzis = date.today().isoformat()
+    wyniki = [{"kickoff": f"{dzis}T20:00:00", "time": "10:00"}]
+    assert _run_and_read(wyniki, tmp_path) == "18:50"

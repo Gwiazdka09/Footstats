@@ -121,3 +121,17 @@ def test_licznik_wzbogaconych_liczy_takze_te_bez_AF(monkeypatch, caplog):
     dp._enrichuj_finalna_faza(kandydaci, "klucz")
 
     assert all(k.get("referee_name") for k in kandydaci)
+
+
+def test_brak_meczu_w_af_nie_kasuje_skladu_z_fotmoba(monkeypatch):
+    """`lineup_ok=True` z FotMoba (team news) nie może zostać nadpisane None,
+    gdy API-Football nie zna meczu; kandydat bez wartości dostaje None."""
+    _bez_meczow_w_af(monkeypatch)
+    monkeypatch.setattr(dp, "_flashscore_szczegoly", lambda g, a: {"success": False})
+
+    z_fotmoba = {"gospodarz": "Lech", "goscie": "Legia", "lineup_ok": True}
+    bez_wartosci = {"gospodarz": "Cracovia", "goscie": "Wisla"}
+    dp._enrichuj_finalna_faza([z_fotmoba, bez_wartosci], "klucz")
+
+    assert z_fotmoba["lineup_ok"] is True
+    assert "lineup_ok" in bez_wartosci and bez_wartosci["lineup_ok"] is None

@@ -123,6 +123,8 @@ except ImportError as _e:                                    # pragma: no cover
 
 def _kontynuuj_uciety_json(client, messages: list, partial: str, max_tokens: int = 700) -> str:
     """Wysyła ucięty JSON jako assistant turn i prosi o dokończenie."""
+    # Model rozumujący ucięty na max_tokens potrafi zwrócić content=None.
+    partial = partial or ""
     cont_messages = messages + [
         {"role": "assistant", "content": partial},
         {"role": "user", "content": "Kontynuuj JSON od miejsca ucięcia. Zwróć TYLKO brakującą część (bez wstępu)."},
@@ -146,7 +148,7 @@ def _kontynuuj_uciety_json(client, messages: list, partial: str, max_tokens: int
         # Szew zapamietany w obiekcie (to dalej `str`) — tylko do diagnostyki
         # w logu nieudanego parsowania (`_wyciagnij_json`).
         from footstats.ai.analyzer_helpers import OdpowiedzZeSzwem
-        return OdpowiedzZeSzwem(partial + resp2.choices[0].message.content,
+        return OdpowiedzZeSzwem(partial + (resp2.choices[0].message.content or ""),
                                 szew=len(partial))
     except (AttributeError, IndexError, TypeError, ValueError, OSError,
             RuntimeError) + _BLEDY_GROQA as e:
@@ -241,7 +243,7 @@ def _zapytaj_typera(prompt: str, max_tokens: int = 900,
             **{k: v for k, v in _p.items() if k != "model"},
         )
 
-        result = resp.choices[0].message.content
+        result = resp.choices[0].message.content or ""
         if resp.choices[0].finish_reason == "length":
             result = _kontynuuj_uciety_json(client, messages, result)
 
@@ -1009,7 +1011,7 @@ def ai_sprawdz_kupon(picks_text: str, stawka: float = 5.0, wzorzec_ml: list = No
         for w in wzorzec_ml[:15]:
             g, a = w.get("gospodarz", ""), w.get("goscie", "")
             pw, pr, pp = w.get("pw", 0), w.get("pr", 0), w.get("pp", 0)
-            bt, o25 = w.get("bt", 0), w.get("o25", 0)
+            bt, o25 = w.get("bt") or 0, w.get("o25") or 0
             odds = w.get("odds") or {}
             mecze_ml.append(
                 f"  {g} vs {a}: 1={pw:.0f}% X={pr:.0f}% 2={pp:.0f}% "

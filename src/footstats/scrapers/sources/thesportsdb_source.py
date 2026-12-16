@@ -38,7 +38,9 @@ CACHE_DIR = katalog_cache(
 CACHE_TTL_SEKUNDY = 6 * 3600  # 6h — wyniki dnia mogą jeszcze dochodzić (mecze trwające)
 
 # strStatus oznaczające zakończony mecz (TheSportsDB bywa niespójny w nazewnictwie).
-_STATUSY_ZAKONCZONE = ("FT", "AET", "PEN", "Match Finished")
+# AET/PEN celowo pominięte: TheSportsDB nie rozdziela wyniku 90 min od dogrywki,
+# więc taki mecz jest nierozliczalny (zasada: rozliczamy po 90 minutach).
+_STATUSY_ZAKONCZONE = ("FT", "Match Finished")
 _STATUSY_PRZED = ("NS", "Not Started", "")
 
 

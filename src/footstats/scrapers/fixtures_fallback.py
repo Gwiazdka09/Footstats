@@ -20,7 +20,7 @@ przez mechanizm `APIFootball._get`.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from footstats.config import ENV_APISPORTS
 from footstats.scrapers.api_football import APIFootball
@@ -31,9 +31,9 @@ log = logging.getLogger(__name__)
 # Statusy API-Football oznaczające mecz jeszcze nierozegrany.
 _STATUSY_ZAPLANOWANE = ("NS", "TBD")
 
-# Strefa czasowa zapytania — `quick_picks` porównuje godzinę meczu z `datetime.now()`,
-# więc AF musi zwrócić czas lokalny, nie UTC.
-_TIMEZONE = "Europe/Warsaw"
+# Strefa czasowa zapytania — UTC, jak ścieżka Bzzoiro ("Z"). Cloud Run chodzi w UTC,
+# a `filtruj_rozpoczete` i `quick_picks` porównują data/godzina z zegarem UTC.
+_TIMEZONE = "UTC"
 
 
 class FixturesFallbackClient:
@@ -75,7 +75,7 @@ class FixturesFallbackClient:
             return []
 
         mecze: list[dict] = []
-        dzis = datetime.now()
+        dzis = datetime.now(timezone.utc)
         for offset in range(self._dni):
             data = (dzis + timedelta(days=offset)).strftime("%Y-%m-%d")
             mecze.extend(self._mecze_dnia(data))
@@ -121,8 +121,13 @@ class FixturesFallbackClient:
             data_iso = str(info.get("date") or "")
             if "T" not in data_iso:
                 return None
-            data, reszta = data_iso.split("T", 1)
-            godzina = reszta[:5]
+            # Normalizacja do UTC niezależnie od przesunięcia w odpowiedzi AF.
+            start = datetime.fromisoformat(data_iso.replace("Z", "+00:00"))
+            if start.tzinfo is None:
+                start = start.replace(tzinfo=timezone.utc)
+            start = start.astimezone(timezone.utc)
+            data = start.strftime("%Y-%m-%d")
+            godzina = start.strftime("%H:%M")
 
             return {
                 "gosp": gosp,
@@ -130,6 +135,7 @@ class FixturesFallbackClient:
                 "liga": _s((fixture.get("league") or {}).get("name", "")) or "?",
                 "data": data,
                 "godzina": godzina,
+                "data_full": start.isoformat(),
                 "status": "notstarted",
                 # Świadomie bez `pred_ml` i `odds` — fallback nie ma modelu ani kursów.
             }

@@ -88,3 +88,47 @@ def test_build_tips_over15_z_poissona_nie_heurystyka():
     tips = {t["tip"]: t for t in build_tips(m)["tips"]}
     # heurystyka dawała 45.0
     assert tips["Over 1.5"]["prob"] == pytest.approx(57.0, abs=0.05)
+
+
+def _tipy(m):
+    return {t["tip"]: t for t in build_tips(m)["tips"]}
+
+
+def test_brak_prob_over25_nie_produkuje_typow_over_ze_zmyslonym_prawdopodobienstwem():
+    m = _match(0.50, 0.30, 0.20)
+    m["pred_ml"]["prob_btts_yes"] = 0.6
+    out = build_tips(m)
+    tipy = {t["tip"] for t in out["tips"]}
+    assert "Over 1.5" not in tipy and "Over 2.5" not in tipy
+    assert {"BTTS", "BTTS nie", "1", "X", "2"} <= tipy
+    assert out["prob_over"] is None
+
+
+def test_brak_prob_btts_nie_produkuje_typow_btts():
+    m = _match(0.50, 0.30, 0.20)
+    m["pred_ml"]["prob_over_25"] = 0.55
+    out = build_tips(m)
+    tipy = {t["tip"] for t in out["tips"]}
+    assert "BTTS" not in tipy and "BTTS nie" not in tipy
+    assert {"Over 1.5", "Over 2.5"} <= tipy
+    assert out["prob_btts"] is None
+
+
+def test_niekompletne_1x2_nie_produkuje_typow_1x2_ani_sugestii():
+    m = {"id": "t", "gosp": "A", "gosc": "B",
+         "pred_ml": {"prob_home_win": 0.5, "prob_over_25": 0.55}}
+    out = build_tips(m)
+    tipy = {t["tip"] for t in out["tips"]}
+    assert tipy == {"Over 1.5", "Over 2.5"}
+    assert out["suggested_tip"] is None
+    assert out["prob_home"] is None
+
+
+def test_kompletne_prob_bez_zmian():
+    m = _match(0.50, 0.30, 0.20)
+    m["pred_ml"].update(prob_over_25=0.60, prob_btts_yes=0.45)
+    t = _tipy(m)
+    assert t["Over 2.5"]["prob"] == 60.0
+    assert t["BTTS"]["prob"] == 45.0
+    assert t["BTTS nie"]["prob"] == 55.0
+    assert t["1"]["prob"] == 50.0
