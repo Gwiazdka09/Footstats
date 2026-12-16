@@ -463,8 +463,8 @@ def run_evening_agent(date_str: str | None = None) -> dict:
     try:
         from footstats.db.migrations import run_migrations
         run_migrations()
-    except (OSError, ValueError, RuntimeError, ImportError) as e:
-        log.warning("Migracje pominięte przy starcie evening: %s", e)
+    except (OSError, ValueError, RuntimeError, ImportError, psycopg2.Error) as e:
+        log.error("Migracje pominięte przy starcie evening: %s", e)
 
     # Rozlicz WSZYSTKIE pending predykcje (nie tylko nogi kuponów) — standalone typy
     # Groq + System paper-trading. Bez tego predictions.tip_correct nie rośnie i
