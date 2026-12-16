@@ -1092,32 +1092,6 @@ def main():
     # Ensemble: oblicz roznica_modeli (Poisson vs Bzzoiro) dla każdego kandydata
     _oblicz_roznica_modeli(wyniki)
 
-    # xG prefetch z Understat (wypełnia cache przed pętlą Poissona)
-    try:
-        from footstats.scrapers.understat_xg import (
-            UNDERSTAT_LIGI, fetch_league_team_xg, _to_slug, _cache_get,
-        )
-        from datetime import datetime as _dt
-        _season = _dt.now().year if _dt.now().month >= 7 else _dt.now().year - 1
-        _teams = {w.get("gospodarz", "") for w in wyniki} | {w.get("goscie", "") for w in wyniki}
-        _missing = [t for t in _teams if t and not _cache_get(_to_slug(t), _season)]
-        if _missing:
-            # Tabela ligi zapełnia cache ~20 drużyn jednym pobraniem. Understat nie
-            # embeduje już danych w HTML, więc per drużyna = osobne chromium.
-            console.print(f"[dim]xG prefetch: {len(_missing)} drużyn bez cache...[/dim]")
-            for _liga_key in dict.fromkeys(UNDERSTAT_LIGI.values()):
-                try:
-                    fetch_league_team_xg(_liga_key, _season)
-                except (OSError, ValueError, RuntimeError) as e:
-                    log.warning("Prefetch xG dla ligi %s nieudany (%s: %s) —"
-                                " druzyny tej ligi jada bez xG",
-                                _liga_key, type(e).__name__, e)
-                if not [t for t in _missing if not _cache_get(_to_slug(t), _season)]:
-                    break
-    except (ImportError, AttributeError) as e:
-        log.warning("Podsystem xG (understat) niedostepny (%s: %s) —"
-                    " CALY przebieg leci bez xG", type(e).__name__, e)
-
     # -- Dziennik kalibracyjny: zapisz KAŻDĄ ocenę modelu PRZED filtrami ──────
     #
     # Filtry niżej istnieją po to, żeby wybrać co OBSTAWIĆ, i słusznie są ostre:

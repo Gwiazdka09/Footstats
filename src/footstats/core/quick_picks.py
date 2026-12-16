@@ -138,38 +138,6 @@ def szybkie_pewniaczki_2dni(
         console.print(f"[red]Bzzoiro blad: {e}[/red]")
         return []
 
-    # 11.4: Understat xG prefetch dla drużyn z top-5 lig przed pętlą Poissona
-    try:
-        from footstats.scrapers.understat_xg import _to_slug, _cache_get
-        from footstats.config import LIGI_POISSON_TOP5
-        _season = teraz.year if teraz.month >= 7 else teraz.year - 1
-        _top5_vals = set(LIGI_POISSON_TOP5.values())
-        _top5_teams = {
-            t for m in lista_ml
-            if (m.get("liga") or "") in _top5_vals
-            for t in (m.get("gospodarz", ""), m.get("goscie", ""))
-            if t
-        }
-        _missing = [t for t in _top5_teams if not _cache_get(_to_slug(t), _season)]
-        if _missing:
-            # Jedno pobranie tabeli ligi zapełnia cache ~20 drużyn naraz. Understat
-            # przestał embedować dane w HTML, więc każde `fetch_team_xg` to osobne
-            # uruchomienie chromium — per liga jest o rząd wielkości taniej.
-            from footstats.scrapers.understat_xg import UNDERSTAT_LIGI, fetch_league_team_xg
-            console.print(f"[dim]xG prefetch top-5: {len(_missing)} drużyn bez cache...[/dim]")
-            for _liga_key in dict.fromkeys(UNDERSTAT_LIGI.values()):
-                try:
-                    fetch_league_team_xg(_liga_key, _season)
-                except (OSError, ValueError, RuntimeError) as e:
-                    log.warning("Prefetch xG dla ligi %s nieudany (%s: %s) —"
-                                " druzyny tej ligi jada bez xG",
-                                _liga_key, type(e).__name__, e)
-                if not [t for t in _missing if not _cache_get(_to_slug(t), _season)]:
-                    break  # komplet uzupełniony — nie ruszaj kolejnych lig
-    except (ImportError, AttributeError) as e:
-        log.warning("Podsystem xG (understat) niedostepny (%s: %s) — top-5 lig"
-                    " leci bez xG w CALYM przebiegu", type(e).__name__, e)
-
     # 11.9 + A1(06-17): Inicjalizacja systemów λ przed pętlą.
     # fortress/h2h/heurystyka/klasyfikator budowane z df_mecze (historia).
     # ImportanceIndex POMINIĘTY — wymaga tabeli ligi (standings), niedostępnej

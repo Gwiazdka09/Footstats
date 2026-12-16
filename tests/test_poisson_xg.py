@@ -37,7 +37,7 @@ def _lambda_g(monkeypatch, a_xga: float) -> float:
     monkeypatch.setattr(ux, "_cache_get", _fake_cache_get)
     monkeypatch.setattr(ux, "_to_slug", lambda name: name.lower())
 
-    pred = P.predict_match("A", "B", _df())
+    pred = P.predict_match("A", "B", _df(), use_xg=True)
     assert pred is not None
     return pred["lambda_g"]
 
