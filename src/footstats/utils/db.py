@@ -149,18 +149,17 @@ class _Conn:
         return self
 
     def __exit__(self, exc_type, *_) -> bool:
-        zepsuta = False
+        # Flaga `ok` zamiast `except Exception`: przy błędzie commit/rollback conn
+        # jest podejrzana — oddaj zamkniętą; wyjątek leci dalej bez przechwytu.
+        ok = False
         try:
             if exc_type:
                 self.rollback()
             else:
                 self.commit()
-        except Exception:
-            # Commit/rollback padł — conn jest podejrzana; oddaj zamkniętą i przepuść błąd.
-            zepsuta = True
-            raise
+            ok = True
         finally:
-            self.close(broken=zepsuta)
+            self.close(broken=not ok)
         return False
 
 
