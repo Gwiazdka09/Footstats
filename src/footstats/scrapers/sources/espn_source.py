@@ -42,8 +42,24 @@ CACHE_DIR = katalog_cache(
 )
 CACHE_TTL_SEKUNDY = 6 * 3600  # 6h — wyniki dnia mogą jeszcze dochodzić
 _STATUS_KONIEC = "STATUS_FULL_TIME"
+_PREFIKS_STATUSU_FINALNEGO = "STATUS_FINAL"  # FINAL_AET / FINAL_PEN / FINAL_AGT
 _KROPKOWANY_PREFIKS = re.compile(r"\b([A-Za-z])\.([A-Za-z])\.")
 _GODZINA_GRANICZNA_UTC = 22  # od tej godziny UTC mecz d-1 jest już w Polsce dniem d
+
+
+def _wszystkie_zakonczone(events: list) -> bool:
+    """Czy KAŻDE zdarzenie dnia jest w stanie końcowym (wtedy wynik się nie zmieni).
+
+    Cache dnia z meczem trwającym/zaplanowanym zamroziłby na 6h wynik sprzed gwizdka.
+    """
+    for ev in events:
+        try:
+            status = str(ev["status"]["type"]["name"])
+        except (KeyError, TypeError):
+            return False
+        if status != _STATUS_KONIEC and not status.startswith(_PREFIKS_STATUSU_FINALNEGO):
+            return False
+    return True
 
 
 def _nazwa(surowa: object) -> str:
@@ -79,7 +95,7 @@ class EspnSource:
         return wynik
 
     def _zdarzenia(self, dzien: _date) -> list:
-        """Surowe zdarzenia jednego koszyka dnia ESPN; cache tylko dla odpowiedzi niepustych."""
+        """Surowe zdarzenia jednego koszyka dnia ESPN; cache tylko gdy niepusta i wszystkie mecze zakończone."""
         klucz = dzien.strftime("%Y%m%d")
         sciezka = CACHE_DIR / f"{klucz}.json"
         try:
@@ -96,7 +112,7 @@ class EspnSource:
             if not isinstance(events, list):
                 log.warning("espn: brak listy 'events' dla %s", klucz)
                 return []
-            if events:
+            if events and _wszystkie_zakonczone(events):
                 CACHE_DIR.mkdir(parents=True, exist_ok=True)
                 sciezka.write_text(json.dumps(events), encoding="utf-8")
             return events
