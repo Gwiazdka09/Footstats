@@ -590,6 +590,7 @@ def _data_utc(data: str) -> str:
     try:
         dt = datetime.fromisoformat(str(data).replace("Z", "+00:00"))
     except ValueError:
+        log.warning("Nieparsowalna data meczu %r — biore pierwsze 10 znakow", data)
         return str(data)[:10]
     if dt.tzinfo is not None:
         dt = dt.astimezone(timezone.utc)
