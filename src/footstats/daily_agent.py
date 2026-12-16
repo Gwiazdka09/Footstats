@@ -423,7 +423,7 @@ def _weryfikuj_noge(z: dict, indeks: dict, usuniete: list[str]) -> dict | None:
     """
     Weryfikuje pojedynczą nogę (top3 row lub zdarzenie kuponu):
     - mecz musi istnieć w Bzzoiro i mieć realny kurs dla typu (inaczej usuń)
-    - podmienia kurs na rzeczywisty Bzzoiro/BetExplorer (anty-halucynacja Groq)
+    - podmienia kurs na rzeczywisty Bzzoiro (anty-halucynacja Groq)
     - twardy filtr longshotów (17.2)
     Zwraca zmodyfikowaną nogę lub None jeśli odrzucona (dopisuje powód do `usuniete`).
     """
@@ -460,21 +460,6 @@ def _weryfikuj_noge(z: dict, indeks: dict, usuniete: list[str]) -> dict | None:
     z["mecz"]      = f"{wpis['gospodarz']} vs {wpis['goscie']}"
     z["_verified"] = True
     z["_data"]     = wpis.get("data", "")
-
-    # 11.6: Arbitraż — porównaj z BetExplorer cache (bez Playwright)
-    try:
-        from footstats.scrapers.kursy import najlepszy_kurs_z_cache
-        be = najlepszy_kurs_z_cache(wpis["gospodarz"], wpis["goscie"])
-        if be:
-            _be_map = {"odds_1": be.get("k1"), "odds_x": be.get("kX"), "odds_2": be.get("k2")}
-            be_kurs = _be_map.get(odds_key)
-            if be_kurs and be_kurs > z["kurs"]:
-                z["kurs"]   = float(be_kurs)
-                z["_zrodlo"] = "betexplorer"
-    except (ImportError, AttributeError, TypeError) as e:
-        log.warning("Arbitraz BetExplorer niedostepny dla %s-%s (%s: %s) —"
-                    " noga zostaje przy kursie z pierwszego zrodla, nie z najlepszego",
-                    wpis.get("gospodarz"), wpis.get("goscie"), type(e).__name__, e)
 
     # FAZA 17.2: twardy filtr longshotów (na finalnym kursie + pred Poissona)
     powod = _powod_odrzucenia_longshot(typ_raw, z.get("kurs"), wpis.get("pred") or {})
