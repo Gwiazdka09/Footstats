@@ -1097,7 +1097,9 @@ def _enrichuj_finalna_faza(wyniki: list, api_key: str) -> None:
                 k["lineup_strength_away"] = round(
                     lineup_offensive_strength((lineup.get("away", {}) or {}).get("startXI", []), gs_a), 3)
         else:
-            k["lineup_ok"] = None
+            # Brak meczu w AF to brak informacji, nie dowód braku składu — nie
+            # nadpisujemy wartości z FotMoba (`_wzbogac_team_news`).
+            k.setdefault("lineup_ok", None)
 
         # Sędzia. `fixture` bywa None (kandydat spoza pokrycia API-Football) —
         # wtedy nazwisko przyjdzie niżej z FlashScore albo zostało już wpisane
@@ -1163,7 +1165,7 @@ def _zapisz_next_final_txt(wyniki: list, katalog: Path | None = None) -> None:
     błędu w logice. Zmierzone 28.08: dwa przebiegi naraz, 2 z 3 testów tego pliku
     na czerwono; te same testy w izolacji przechodzą zawsze.
     """
-    from datetime import datetime as _dt, timedelta
+    from datetime import date, datetime as _dt, timedelta
 
     DATA_DIR = Path(katalog) if katalog is not None else Path(__file__).parents[3] / "data"
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -1179,14 +1181,22 @@ def _zapisz_next_final_txt(wyniki: list, katalog: Path | None = None) -> None:
         ("%H:%M", 5),
     )
     for k in wyniki:
+        znaleziono = False
         for pole in ("kickoff", "godzina", "datetime", "data", "time", "date"):
+            if znaleziono:
+                break  # jeden mecz = jeden czas (pierwsze poprawne pole)
             val = k.get(pole)
             if val and isinstance(val, str):
                 for fmt, n in _FORMATY:
                     try:
                         t = _dt.strptime(val[:n], fmt)
+                        if fmt == "%H:%M":
+                            # Goła godzina parsuje się do roku 1900 — bez daty
+                            # zawsze wygrywałaby w min() z pełnymi datami.
+                            t = _dt.combine(date.today(), t.time())
                         if t.hour > 0:  # ignoruj daty bez godziny
                             czasy.append(t)
+                            znaleziono = True
                         break
                     except ValueError:
                         # CISZA CELOWA: to petla PROBUJACA formaty po kolei.
