@@ -1,14 +1,11 @@
 """AET/PEN: rozliczamy wynikiem po 90 minutach (score.fulltime), nie goals (120 min)."""
 from __future__ import annotations
 
-import json
-from unittest.mock import patch
 
 import pytest
 
 import footstats.evening_agent as ea
 from footstats.scrapers import results_updater as ru
-from footstats.scrapers.sources import thesportsdb_source
 from footstats.scrapers.sources.af_source import APIFootballSource
 from footstats.scrapers.sources.thesportsdb_source import TheSportsDBSource
 
