@@ -58,15 +58,14 @@ def ensemble_probs(
     result = {}
 
     for key in all_keys:
-        has_p = key in p_poisson
-        has_b = key in p_bzzoiro
-        if has_p and has_b:
-            total_w = wp + wb
-            result[key] = (p_poisson[key] * wp + p_bzzoiro[key] * wb) / total_w
-        elif has_p:
-            result[key] = p_poisson[key]
+        # None w jednym ramieniu = brak danych: bierzemy drugie ramie, bez
+        # mieszania z zerem (wczesniej brak Over 2.5 u Bzzoiro = 0.0 z waga 0.30).
+        vp = p_poisson.get(key)
+        vb = p_bzzoiro.get(key)
+        if vp is not None and vb is not None:
+            result[key] = (vp * wp + vb * wb) / (wp + wb)
         else:
-            result[key] = p_bzzoiro[key]
+            result[key] = vp if vp is not None else vb
 
     return result
 

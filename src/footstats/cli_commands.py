@@ -287,6 +287,8 @@ def _analiza_kuponu(bzzoiro):
             wyp = _bzz_parse_prob(ev_ml.get("pred_ml"))
             if wyp:
                 pw, pr, pp, bt, o25 = wyp
+                # Brak BTTS/Over2.5 u Bzzoiro (None) = 0 w wyswietlaniu CLI.
+                bt, o25 = bt or 0.0, o25 or 0.0
                 u25 = round(100 - o25, 1)
                 probs = {
                     "pw": pw, "pr": pr, "pp": pp,
