@@ -246,7 +246,7 @@ def _wzbogac_o_betbuilder(wyniki: list, pobierz_superbet: bool = False) -> None:
         for w in wyniki:
             pw  = w.get("pw", 0) / 100.0
             pp  = w.get("pp", 0) / 100.0
-            o25 = w.get("o25", 0) / 100.0
+            o25 = (w.get("o25") or 0) / 100.0
             if pw > 0 or pp > 0:
                 lh, la  = estimate_lambdas_from_probs(pw, pp, o25)
                 ref_avg = w.get("referee_avg_y")
@@ -363,7 +363,7 @@ def _wzbogac_o_inspiracje(wyniki: list, debug: bool = False) -> None:
 
     predykcje = []
     for w in wyniki:
-        pw, pp, o25 = w.get("pw", 0) / 100.0, w.get("pp", 0) / 100.0, w.get("o25", 0) / 100.0
+        pw, pp, o25 = (w.get("pw") or 0) / 100.0, (w.get("pp") or 0) / 100.0, (w.get("o25") or 0) / 100.0
         if pw <= 0 and pp <= 0:
             continue
         lh, la = estimate_lambdas_from_probs(pw, pp, o25)

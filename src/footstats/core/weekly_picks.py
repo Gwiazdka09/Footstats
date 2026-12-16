@@ -92,6 +92,9 @@ def _ml_do_predykcji(pred_ml: dict | None, odds: dict | None = None) -> dict | N
         if wyp is None:
             return None
         pw, pr, pp, bt, o25 = wyp
+        # Brak BTTS/Over2.5 u Bzzoiro (None) = 0 jak dotad — dalsze funkcje
+        # tygodnia licza na liczbach.
+        bt, o25 = bt or 0.0, o25 or 0.0
         ms = pred_ml.get("most_likely_score") or pred_ml.get("goals") or {}
         wg = int(ms.get("home", 1) or 1)
         wa = int(ms.get("away", 0) or 0)

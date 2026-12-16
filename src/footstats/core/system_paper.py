@@ -77,7 +77,8 @@ def _prob_dla_typu(w: dict, tip: str) -> float | None:
         "X": w.get("pr") or 0,
         "2": w.get("pp") or 0,
         "Over 2.5": o25,
-        "Under 2.5": 100.0 - o25,
+        # brak o25 (None/0) = brak sygnalu; bez tego Under wychodzilo 100%
+        "Under 2.5": 100.0 - o25 if o25 else 0,
         "BTTS": w.get("bt") or 0,
     }.get(tip)
 
