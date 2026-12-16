@@ -4,11 +4,11 @@ import logging
 import math
 import os
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional, Union
+from typing import Annotated, List, Optional, Union
 
 import footstats.config as cfg
 import psycopg2
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from footstats.api.auth import require_admin, require_auth
@@ -87,6 +87,10 @@ class AnalyzeRequest(BaseModel):
     match_ids: List[Union[int, str]]
 
 
+# Kreator pokazuje mecze na najbliższe dni; zapas na przełożone terminy.
+_MAX_DNI_DO_MECZU = 14
+
+
 class SelectionItem(BaseModel):
     match_id: Union[int, str]
     home: str
@@ -94,6 +98,8 @@ class SelectionItem(BaseModel):
     tip: str
     odds: float
     win_prob: float
+    # Dzień meczu; bez niego noga rozgrywana później niż pierwsza nie ma jak się rozliczyć.
+    match_date: Optional[str] = None
 
 
 class KellyRequest(BaseModel):
@@ -227,21 +233,58 @@ def _waliduj_liczby_kuponu(stake: float | None, kursy: List[float]) -> float:
 def _data_iso(wartosc: str) -> str:
     """Zwraca 'RRRR-MM-DD' z daty ISO (także z czasem po dacie) albo rzuca 422."""
     try:
-        datetime.strptime(wartosc[:10], "%Y-%m-%d")
+        dzien = datetime.strptime(wartosc[:10], "%Y-%m-%d").date()
     except ValueError:
         raise _blad_liczb("Data meczu musi być w formacie RRRR-MM-DD")
-    return wartosc[:10]
+    # Postać kanoniczna: `strptime` przyjmuje też „2026-8-5”, które porównane
+    # jako tekst wypada po „2026-12-01” i przechodziło przez limity dat.
+    return dzien.isoformat()
+
+
+def _data_nogi(wartosc: Optional[str]) -> Optional[str]:
+    """Dzień meczu z kreatora: od dziś do _MAX_DNI_DO_MECZU dni naprzód.
+
+    Przeszła data to zakład na znany już wynik (ranking), odległa trzyma kupon
+    otwarty bez końca. „Dziś” liczone w UTC — data w Polsce nigdy nie jest
+    wcześniejsza, więc mecz dzisiejszy nie zostanie odrzucony po północy.
+    """
+    if not wartosc:
+        return None
+    dzien = _data_iso(wartosc)
+    dzis = datetime.now(timezone.utc).date()
+    if dzien < dzis.isoformat():
+        raise _blad_liczb("Mecz już się odbył — nie można postawić kuponu wstecz")
+    if dzien > (dzis + timedelta(days=_MAX_DNI_DO_MECZU)).isoformat():
+        raise _blad_liczb(f"Mecz może być najdalej za {_MAX_DNI_DO_MECZU} dni")
+    return dzien
+
+
+def _waliduj_liczbe_nog(liczba: int) -> None:
+    """Górna granica liczby nóg, wspólna dla wpisu ręcznego i kreatora."""
+    if liczba > _MAX_NOG_KUPONU:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Kupon może mieć najwyżej {_MAX_NOG_KUPONU} nóg (podano {liczba})",
+        )
+
+
+def _waliduj_teksty_nogi(home: str, away: str, tip: str) -> None:
+    """Pola tekstowe nogi: niepuste i ograniczone (trafiają do `legs_json`)."""
+    for pole, wartosc in (("gospodarz", home), ("gość", away), ("typ", tip)):
+        if not wartosc or not wartosc.strip():
+            raise HTTPException(status_code=400, detail=f"Pole '{pole}' nie może być puste")
+        if len(wartosc) > _MAX_TEXT_LEN:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Pole '{pole}' zbyt długie (max {_MAX_TEXT_LEN} znaków)",
+            )
 
 
 def _validate_manual_coupon(req: ManualCouponRequest) -> None:
     """Waliduje ręczny wpis kuponu (fail-fast, granica systemu — HTTP 400 + PL detail)."""
     if not req.legs:
         raise HTTPException(status_code=400, detail="Kupon musi mieć co najmniej jedną nogę")
-    if len(req.legs) > _MAX_NOG_KUPONU:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Kupon może mieć najwyżej {_MAX_NOG_KUPONU} nóg (podano {len(req.legs)})",
-        )
+    _waliduj_liczbe_nog(len(req.legs))
     _waliduj_liczby_kuponu(req.stake_pln, [leg.odds for leg in req.legs])
     if req.stake_pln <= 0:
         raise HTTPException(status_code=400, detail="Stawka musi być dodatnia")
@@ -263,14 +306,7 @@ def _validate_manual_coupon(req: ManualCouponRequest) -> None:
                 raise HTTPException(
                     status_code=400, detail="Data nogi musi być w formacie RRRR-MM-DD"
                 )
-        for pole, wartosc in (("gospodarz", leg.home), ("gość", leg.away), ("typ", leg.tip)):
-            if not wartosc or not wartosc.strip():
-                raise HTTPException(status_code=400, detail=f"Pole '{pole}' nie może być puste")
-            if len(wartosc) > _MAX_TEXT_LEN:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Pole '{pole}' zbyt długie (max {_MAX_TEXT_LEN} znaków)",
-                )
+        _waliduj_teksty_nogi(leg.home, leg.away, leg.tip)
     # Bez żadnej daty kupon nigdy się nie rozliczy ani nie zaalarmuje (rozliczenie
     # i alarmy szukają meczu po dacie) — odrzucamy przy zapisie, nie po tygodniu.
     if not req.match_date and not any(leg.match_date for leg in req.legs):
@@ -304,7 +340,7 @@ def get_active_coupons(user_id: int = Depends(require_auth)):
 
 @router.get("/coupons")
 @cached_response(ttl_seconds=30, vary_by=["limit", "user_id"])
-def get_coupons(limit: int = 50, user_id: int = Depends(require_auth)):
+def get_coupons(limit: Annotated[int, Query(ge=1, le=1000)] = 50, user_id: int = Depends(require_auth)):
     try:
         with _connect() as conn:
             rows = conn.execute(
@@ -322,9 +358,24 @@ def get_coupons(limit: int = 50, user_id: int = Depends(require_auth)):
         raise HTTPException(status_code=500, detail="Błąd serwera — szczegóły w logach")
 
 
+def _serie_wygranych(statusy: List[str]) -> dict[str, int]:
+    """Bieżąca i najdłuższa seria wygranych; `statusy` od najnowszego kuponu."""
+    dlugosc = najdluzsza = 0
+    biezaca: int | None = None
+    for status in statusy:
+        if status in _STATUSY_WYGRANE:
+            dlugosc += 1
+            najdluzsza = max(najdluzsza, dlugosc)
+            continue
+        if biezaca is None:
+            biezaca = dlugosc
+        dlugosc = 0
+    return {"current": dlugosc if biezaca is None else biezaca, "max": najdluzsza}
+
+
 @router.get("/stats/coupon-summary")
 @cached_response(ttl_seconds=1800, vary_by=["days", "user_id"])
-def get_coupon_summary(days: int = 30, user_id: int = Depends(require_auth)):
+def get_coupon_summary(days: Annotated[int, Query(ge=0, le=3650)] = 30, user_id: int = Depends(require_auth)):
     try:
         cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
         with _connect() as conn:
@@ -340,7 +391,7 @@ def get_coupon_summary(days: int = 30, user_id: int = Depends(require_auth)):
             ).fetchall()
             streak_rows = conn.execute(
                 "SELECT status FROM coupons"
-                " WHERE created_at >= ? AND user_id = ?"
+                f" WHERE created_at >= ? AND user_id = ? AND status IN ({_rozliczone_sql()})"  # nosec B608 — stałe
                 " ORDER BY created_at DESC LIMIT 20",
                 (cutoff, user_id),
             ).fetchall()
@@ -349,6 +400,7 @@ def get_coupon_summary(days: int = 30, user_id: int = Depends(require_auth)):
             "roi_percent": 0.0, "win_count": 0, "loss_count": 0,
             "void_count": 0, "by_type": {},
         }
+        stawki_rozliczone = 0.0
         for row in rows:
             cnt = row["cnt"]
             stake = row["total_stake"] or 0.0
@@ -357,31 +409,27 @@ def get_coupon_summary(days: int = 30, user_id: int = Depends(require_auth)):
             st = row["status"] or "unknown"
             stats["total_coupons"] += cnt
             stats["total_stake"] += stake
-            if st == "WIN":
+            if st in _STATUSY_WYGRANE:
                 stats["win_count"] += cnt
                 stats["total_return"] += ret
-            elif st == "LOSS":
+                stawki_rozliczone += stake
+            elif st in _STATUSY_PRZEGRANE:
                 stats["loss_count"] += cnt
+                stawki_rozliczone += stake
             elif st == "VOID":
                 stats["void_count"] += cnt
             if typ not in stats["by_type"]:
                 stats["by_type"][typ] = {"wins": 0, "stake": 0.0, "return": 0.0}
-            if st == "WIN":
+            if st in _STATUSY_WYGRANE:
                 stats["by_type"][typ]["wins"] += cnt
                 stats["by_type"][typ]["return"] += ret
             stats["by_type"][typ]["stake"] += stake
-        if stats["total_stake"] > 0:
+        # ROI tylko z rozliczonych: otwarty kupon nie jest jeszcze stratą.
+        if stawki_rozliczone > 0:
             stats["roi_percent"] = round(
-                (stats["total_return"] - stats["total_stake"]) / stats["total_stake"] * 100, 1
+                (stats["total_return"] - stawki_rozliczone) / stawki_rozliczone * 100, 1
             )
-        current = max_s = 0
-        for sr in streak_rows:
-            if sr["status"] == "WIN":
-                current += 1
-                max_s = max(max_s, current)
-            else:
-                current = 0
-        stats["streak"] = {"current": current, "max": max_s}
+        stats["streak"] = _serie_wygranych([sr["status"] for sr in streak_rows])
         stats["confidence_avg"] = 0.0
         return stats
     except psycopg2.Error as e:
@@ -530,6 +578,9 @@ def place_coupon(req: PlaceCouponRequest, user_id: int = Depends(require_auth)):
         raise _blad_liczb("Kupon musi mieć co najmniej jedną nogę")
     # Kurs łączny liczy SERWER z kursów nóg; wartość od klienta nie jest zapisywana.
     total_odds = _waliduj_liczby_kuponu(req.stake_pln, [s.odds for s in req.selections])
+    _waliduj_liczbe_nog(len(req.selections))
+    for s in req.selections:
+        _waliduj_teksty_nogi(s.home, s.away, s.tip)
     if req.total_odds is not None and not (
         math.isfinite(req.total_odds) and abs(req.total_odds - total_odds) <= 0.01 * total_odds
     ):
@@ -537,15 +588,22 @@ def place_coupon(req: PlaceCouponRequest, user_id: int = Depends(require_auth)):
             "place_coupon: total_odds od klienta (%s) różni się od wyliczonego (%s) — ignoruję",
             req.total_odds, total_odds,
         )
-    match_date = _data_iso(req.match_date) if req.match_date else None
+    daty_nog = [_data_nogi(s.match_date) for s in req.selections]
+    data_kuponu = _data_nogi(req.match_date)
+    znane_daty = [d for d in daty_nog if d]
+    match_date = min(znane_daty) if znane_daty else data_kuponu
     if not req.stake_pln or req.stake_pln < 2.0:
         raise HTTPException(status_code=400, detail="Minimalna stawka to 2.00 PLN")
+    sql_salda = "SELECT balance FROM bankroll_state WHERE user_id = ?"
+    if not req.validate_only:
+        # Dwa równoległe żądania czytały to samo saldo i oba przechodziły kontrolę.
+        # Blokada wiersza trzyma do commitu, więc drugie widzi już nowe saldo.
+        sql_salda += " FOR UPDATE"
     with _connect() as conn:
-        row = conn.execute(
-            "SELECT balance FROM bankroll_state WHERE user_id = ?", (user_id,)
-        ).fetchone()
+        row = conn.execute(sql_salda, (user_id,)).fetchone()
         balance = float(row["balance"]) if row else 0.0
-        if req.stake_pln > balance:
+        # NaN przechodzi porównanie `stawka > saldo`, więc sprawdzamy je jawnie.
+        if not math.isfinite(balance) or req.stake_pln > balance:
             raise HTTPException(status_code=400, detail=f"Niewystarczający bankroll ({balance:.2f} PLN)")
         if req.validate_only:
             # Walidacja przeszła (stawka>=2, bankroll OK) — BEZ zapisu do DB.
@@ -554,8 +612,9 @@ def place_coupon(req: PlaceCouponRequest, user_id: int = Depends(require_auth)):
             return {"ok": True, "validated": True, "stake_pln": req.stake_pln}
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         legs_json = json.dumps(
-            [{"home": s.home, "away": s.away, "tip": s.tip, "odds": s.odds, "decision_score": int(s.win_prob)}
-             for s in req.selections],
+            [{"home": s.home, "away": s.away, "tip": s.tip, "odds": s.odds,
+              "decision_score": int(s.win_prob), **({"match_date": d} if d else {})}
+             for s, d in zip(req.selections, daty_nog)],
             ensure_ascii=False,
         )
         coupon_row = conn.execute(
@@ -776,7 +835,9 @@ def share_coupon(coupon_id: int, req: ShareRequest, user_id: int = Depends(requi
 
 
 _LEADERBOARD_SORT_FIELDS = {"win_rate": "win_rate", "roi": "roi", "profit": "profit_pln"}
-_STATUSY_ROZLICZONE = ("WON", "WIN", "LOST", "LOSE")
+_STATUSY_WYGRANE = ("WON", "WIN")
+_STATUSY_PRZEGRANE = ("LOST", "LOSE")
+_STATUSY_ROZLICZONE = _STATUSY_WYGRANE + _STATUSY_PRZEGRANE
 # Automat, nie typer. 30 kuponow dziennie zalalyby kazdego czlowieka, a konto
 # System nie jest niczyim wynikiem — decyzja produktowa z 04.09.2026.
 _KONTA_NIE_TYPERZY = ("System",)
@@ -837,8 +898,13 @@ _SZABLON_OCZEKUJACYCH = """
 
 
 @router.get("/leaderboard")
-@cached_response(ttl_seconds=1800, vary_by=["sort", "days"])
-def get_leaderboard(min_coupons: int = 2, limit: int = 20, sort: str = "win_rate", days: int = 0):
+@cached_response(ttl_seconds=1800, vary_by=["sort", "days", "limit", "min_coupons"])
+def get_leaderboard(
+    min_coupons: Annotated[int, Query(ge=1, le=1000)] = 2,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    sort: str = "win_rate",
+    days: Annotated[int, Query(ge=0, le=3650)] = 0,
+):
     """Ranking typerów wg wybranej metryki na udostępnionych (shared=TRUE), rozliczonych
     (WON/WIN/LOST/LOSE) kuponach.
 
@@ -962,8 +1028,10 @@ def set_leaderboard_opt_in(req: ShareRequest, user_id: int = Depends(require_aut
 
 
 @router.get("/leaderboard/{username}/coupons")
-@cached_response(ttl_seconds=600, vary_by=["username"])
-def get_user_shared_coupons(username: str, limit: int = 20):
+@cached_response(ttl_seconds=600, vary_by=["username", "limit"])
+def get_user_shared_coupons(
+    username: str, limit: Annotated[int, Query(ge=1, le=100)] = 20
+):
     """Udostępnione kupony danego typera (publiczny podgląd)."""
     try:
         with _connect() as conn:

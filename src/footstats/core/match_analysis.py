@@ -169,7 +169,7 @@ def analysis_prompt(card: dict) -> str:
         f"(rating {as_['rating']})\n"
         f"Top strzelcy {card['home']}: {scorers_txt(card.get('top_scorers_home'))}; "
         f"{card['away']}: {scorers_txt(card.get('top_scorers_away'))}\n"
-        f"Model: 1={m['pw']}% X={m['pr']}% 2={m['pp']}% | Over2.5={m['o25']}% | BTTS={m['bt']}%\n"
+        f"Model: 1={m['pw']}% X={m['pr']}% 2={m['pp']}% | Over2.5={m.get('o25')}% | BTTS={m.get('bt')}%\n"
         f"Kontuzje {card['home']}: {inj_txt(card['injuries_home'])}\n"
         f"Kontuzje {card['away']}: {inj_txt(card['injuries_away'])}\n\n"
         f"Max 100 słów: 3 kluczowe czynniki + główne ryzyko + krótki werdykt na gole."

@@ -95,6 +95,7 @@ def _apply_injury_corrections(wyniki: list) -> None:
             bt = sum(mat[h][a] for h in range(1, n) for a in range(1, len(mat[h])))
             w["pw"], w["pr"], w["pp"] = round(pw * 100, 1), round(pr * 100, 1), round(pp * 100, 1)
             w["o25"], w["bt"] = round(o25 * 100, 1), round(bt * 100, 1)
+            _synchronizuj_pred(w)
             log.debug(
                 "%s vs %s: kontuzje λ %.2f→%.2f / %.2f→%.2f",
                 w.get("gospodarz"), w.get("goscie"), lh, lh_adj, la, la_adj,
@@ -110,6 +111,27 @@ _HOST_BOOST = 1.0       # NEUTRAL: host-boost 2× przeszacował gospodarzy (Mexi
                         # boiska WC efektywnie neutralne. Reaktywacja gdy dane pokażą edge.
 _WC_HOSTS = {normalize_team_name(t) for t in ("USA", "Mexico", "Canada",
                                               "United States", "Meksyk", "Kanada")}
+
+
+def _synchronizuj_pred(w: dict) -> None:
+    """Przepisuje pola płaskie pw/pr/pp/bt/o25 do w["pred"] (nowy dict, bez mutacji).
+
+    Korekty (kontuzje, kadry, sędzia) zmieniają tylko pola płaskie, a czytelnicy
+    w["pred"] (analyzer, RAG, longshot) widzieliby wartości sprzed korekty.
+    Brak pred → nic nie robi (nie tworzymy pustego schematu).
+    """
+    pred = w.get("pred")
+    if not isinstance(pred, dict) or not pred:
+        return
+    mapa = {"pw": "p_wygrana", "pr": "p_remis", "pp": "p_przegrana",
+            "bt": "btts", "o25": "over25"}
+    nowy = dict(pred)
+    for flat, klucz in mapa.items():
+        if w.get(flat) is not None:
+            nowy[klucz] = w[flat]
+    if w.get("o25") is not None:
+        nowy["under25"] = round(100.0 - w["o25"], 1)
+    w["pred"] = nowy
 
 
 def _apply_national_lambda(wyniki: list) -> None:
@@ -143,6 +165,7 @@ def _apply_national_lambda(wyniki: list) -> None:
                 w[key] = round(wt * nat[key] + (1 - wt) * (w.get(key) or 0), 1)
             w["lambda_h"], w["lambda_a"] = nat["lambda_h"], nat["lambda_a"]
             w["national_lambda"] = True
+            _synchronizuj_pred(w)
         except (KeyError, TypeError, ValueError) as e:
             log.debug("national_lambda skip (%s): %s", w.get("gospodarz"), e)
 
@@ -223,7 +246,7 @@ def _wzbogac_o_betbuilder(wyniki: list, pobierz_superbet: bool = False) -> None:
         for w in wyniki:
             pw  = w.get("pw", 0) / 100.0
             pp  = w.get("pp", 0) / 100.0
-            o25 = w.get("o25", 0) / 100.0
+            o25 = (w.get("o25") or 0) / 100.0
             if pw > 0 or pp > 0:
                 lh, la  = estimate_lambdas_from_probs(pw, pp, o25)
                 ref_avg = w.get("referee_avg_y")
@@ -340,7 +363,7 @@ def _wzbogac_o_inspiracje(wyniki: list, debug: bool = False) -> None:
 
     predykcje = []
     for w in wyniki:
-        pw, pp, o25 = w.get("pw", 0) / 100.0, w.get("pp", 0) / 100.0, w.get("o25", 0) / 100.0
+        pw, pp, o25 = (w.get("pw") or 0) / 100.0, (w.get("pp") or 0) / 100.0, (w.get("o25") or 0) / 100.0
         if pw <= 0 and pp <= 0:
             continue
         lh, la = estimate_lambdas_from_probs(pw, pp, o25)
@@ -1097,7 +1120,9 @@ def _enrichuj_finalna_faza(wyniki: list, api_key: str) -> None:
                 k["lineup_strength_away"] = round(
                     lineup_offensive_strength((lineup.get("away", {}) or {}).get("startXI", []), gs_a), 3)
         else:
-            k["lineup_ok"] = None
+            # Brak meczu w AF to brak informacji, nie dowód braku składu — nie
+            # nadpisujemy wartości z FotMoba (`_wzbogac_team_news`).
+            k.setdefault("lineup_ok", None)
 
         # Sędzia. `fixture` bywa None (kandydat spoza pokrycia API-Football) —
         # wtedy nazwisko przyjdzie niżej z FlashScore albo zostało już wpisane
@@ -1163,7 +1188,7 @@ def _zapisz_next_final_txt(wyniki: list, katalog: Path | None = None) -> None:
     błędu w logice. Zmierzone 28.08: dwa przebiegi naraz, 2 z 3 testów tego pliku
     na czerwono; te same testy w izolacji przechodzą zawsze.
     """
-    from datetime import datetime as _dt, timedelta
+    from datetime import date, datetime as _dt, timedelta
 
     DATA_DIR = Path(katalog) if katalog is not None else Path(__file__).parents[3] / "data"
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -1179,14 +1204,22 @@ def _zapisz_next_final_txt(wyniki: list, katalog: Path | None = None) -> None:
         ("%H:%M", 5),
     )
     for k in wyniki:
+        znaleziono = False
         for pole in ("kickoff", "godzina", "datetime", "data", "time", "date"):
+            if znaleziono:
+                break  # jeden mecz = jeden czas (pierwsze poprawne pole)
             val = k.get(pole)
             if val and isinstance(val, str):
                 for fmt, n in _FORMATY:
                     try:
                         t = _dt.strptime(val[:n], fmt)
+                        if fmt == "%H:%M":
+                            # Goła godzina parsuje się do roku 1900 — bez daty
+                            # zawsze wygrywałaby w min() z pełnymi datami.
+                            t = _dt.combine(date.today(), t.time())
                         if t.hour > 0:  # ignoruj daty bez godziny
                             czasy.append(t)
+                            znaleziono = True
                         break
                     except ValueError:
                         # CISZA CELOWA: to petla PROBUJACA formaty po kolei.
