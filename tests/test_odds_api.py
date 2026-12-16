@@ -208,3 +208,34 @@ def test_brak_meczow_bez_kursow_nie_pyta_api():
 
     assert dolacz_kursy_odds_api(wyniki, sport_keys=["soccer_epl"], klient=klient) == 0
     klient.kursy_ligi.assert_not_called()
+
+
+def test_uzupelnia_klucze_obecne_z_wartoscia_none():
+    """Klucz istnieje, ale ma None (np. Bzzoiro) — setdefault go nie ruszal."""
+    wyniki = [{"gospodarz": "Arsenal", "goscie": "Chelsea",
+               "odds": {"home": None, "draw": None, "away": 4.0}}]
+    klient = MagicMock()
+    klient.waliduj.return_value = (True, "ok")
+    klient.kursy_ligi.return_value = [_EVENT]
+
+    n = dolacz_kursy_odds_api(wyniki, sport_keys=["soccer_epl"], klient=klient)
+    assert n == 1
+    assert wyniki[0]["odds"]["home"] == pytest.approx(1.85)
+    assert wyniki[0]["odds"]["draw"] == pytest.approx(3.55)
+    assert wyniki[0]["odds"]["away"] == 4.0  # istniejaca wartosc nietknieta
+
+
+def test_licznik_uzupelnionych_liczy_tylko_realne_wypelnienia():
+    """Mecz, w ktorym nic nie dopisano, nie wchodzi do licznika."""
+    pelne = {"home": 2.0, "draw": 3.0, "away": 4.0, "over_2_5": 1.9, "under_2_5": 1.9}
+    wyniki = [
+        {"gospodarz": "Arsenal", "goscie": "Chelsea", "odds": dict(pelne)},
+        {"gospodarz": "Arsenal", "goscie": "Chelsea", "odds": {"home": None}},
+    ]
+    klient = MagicMock()
+    klient.waliduj.return_value = (True, "ok")
+    klient.kursy_ligi.return_value = [_EVENT]
+
+    n = dolacz_kursy_odds_api(wyniki, sport_keys=["soccer_epl"], klient=klient)
+    assert n == 1
+    assert wyniki[0]["odds"] == pelne

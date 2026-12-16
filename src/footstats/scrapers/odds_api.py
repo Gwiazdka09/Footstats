@@ -244,9 +244,14 @@ def dolacz_kursy_odds_api(
         if not odds:
             continue
         istniejace = dict(w.get("odds") or {})
+        wypelniono = False
         for klucz_rynku, cena in odds.items():
-            istniejace.setdefault(klucz_rynku, cena)
-        w["odds"] = istniejace
-        uzupelnione += 1
+            # Klucz z None (np. Bzzoiro) to brak kursu — setdefault by go nie ruszyl.
+            if istniejace.get(klucz_rynku) is None:
+                istniejace[klucz_rynku] = cena
+                wypelniono = True
+        if wypelniono:
+            w["odds"] = istniejace
+            uzupelnione += 1
 
     return uzupelnione
