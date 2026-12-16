@@ -48,6 +48,18 @@ _KOLUMNY_RAMION = tuple(
 ) + ("ensemble_w_rynek",)
 
 
+# Zapytanie sklejane raz, ze stałych list kolumn (nie z wejścia użytkownika).
+_KOLUMNY_INSERT_MODEL_LOG = (
+    "match_date", "league", "team_home", "team_away",
+    "prob_home", "prob_draw", "prob_away", "prob_over25", "prob_btts",
+    "lambda_h", "lambda_a", "model_tip", "zrodlo", "model_source",
+    "p_over_abs", "edge_absencje", "rynek_p_over",
+    "absencje_udzial_home", "absencje_udzial_away",
+    "absencje_pewne_home", "absencje_pewne_away",
+) + _KOLUMNY_RAMION
+_SQL_INSERT_MODEL_LOG = f"INSERT INTO model_log ({', '.join(_KOLUMNY_INSERT_MODEL_LOG)}) VALUES ({', '.join('?' * len(_KOLUMNY_INSERT_MODEL_LOG))}) RETURNING id"  # nosec B608 # noqa: E501
+
+
 def _wartosci_ramion(kandydat: dict) -> tuple:
     """Wartości kolumn ramion w kolejności `_KOLUMNY_RAMION`; brak ramienia/klucza → None."""
     wartosci: list = []
@@ -195,19 +207,7 @@ def zapisz_ocene(kandydat: dict, zrodlo: str = "final") -> int | None:
             return istnieje["id"]
 
         row = conn.execute(
-            """
-            INSERT INTO model_log
-                (match_date, league, team_home, team_away,
-                 prob_home, prob_draw, prob_away, prob_over25, prob_btts,
-                 lambda_h, lambda_a, model_tip, zrodlo, model_source,
-                 p_over_abs, edge_absencje, rynek_p_over,
-                 absencje_udzial_home, absencje_udzial_away,
-                 absencje_pewne_home, absencje_pewne_away,
-                 """ + ", ".join(_KOLUMNY_RAMION) + """)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?,
-                    """ + ", ".join("?" * len(_KOLUMNY_RAMION)) + """) RETURNING id
-            """,  # nosec B608 — kolumny ze stalej, nie z wejscia
+            _SQL_INSERT_MODEL_LOG,
             (data, str(kandydat.get("liga") or ""), home, away,
              float(pw), float(pr), float(pp),
              kandydat.get("o25"), kandydat.get("bt"),
