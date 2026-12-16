@@ -224,3 +224,30 @@ class TestFetchOddsAf:
         with patch.object(APIFootball, "znajdz_fixture_id", return_value=555), \
              patch.object(APIFootball, "kursy_fixture", return_value={}):
             assert fetch_odds_af("Real Madrid", "Barcelona", "2026-06-21") is None
+
+
+class TestZnajdzFixtureIdStrefa:
+    """/fixtures?date= musi dostać jawną strefę i datę UTC (bez zgadywania po stronie API)."""
+
+    @staticmethod
+    def _params(data):
+        klient = APIFootball(api_key="dummy")
+        with patch.object(klient, "_get", return_value={"response": []}) as mock_get:
+            klient.znajdz_fixture_id("Real Madrid", "Barcelona", data)
+        return mock_get.call_args.args[1]
+
+    def test_przekazuje_timezone_utc(self):
+        params = self._params("2026-06-21")
+        assert params == {"date": "2026-06-21", "timezone": "UTC"}
+
+    def test_data_z_czasem_i_offsetem_jest_przeliczana_na_utc(self):
+        # 00:30 w Warszawie (UTC+2) 22.06 to jeszcze 21.06 w UTC.
+        params = self._params("2026-06-22T00:30:00+02:00")
+        assert params["date"] == "2026-06-21"
+        assert params["timezone"] == "UTC"
+
+    def test_data_z_czasem_bez_strefy_bierze_dzien_wprost(self):
+        assert self._params("2026-06-21T18:00:00")["date"] == "2026-06-21"
+
+    def test_data_z_sufiksem_z(self):
+        assert self._params("2026-06-21T23:30:00Z")["date"] == "2026-06-21"
