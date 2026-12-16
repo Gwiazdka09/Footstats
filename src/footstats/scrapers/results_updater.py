@@ -393,13 +393,15 @@ def _znajdz_wynik(
     # a brak kandydatow nadal daje None. Zmienia sie wylacznie rozstrzyganie
     # remisu miedzy kilkoma dopasowaniami — pilnuje tego
     # `test_ponizej_progu_dalej_nie_dopasowuje`.
-    najlepszy: tuple[float, str, dict] | None = None
+    najlepszy: tuple[float, dict] | None = None
 
     for fix in fixtures:
-        parsed = _fixture_to_result(fix, api_key)
+        # Bez api_key: dopasowanie po nazwach nie moze kosztowac requestow HTTP
+        # (statystyki to 2 zapytania na mecz) — pobieramy je dopiero dla zwyciezcy.
+        parsed = _fixture_to_result(fix)
         if parsed is None:
             continue
-        fh, fa, wynik, stats = parsed
+        fh, fa, _wynik, _stats = parsed
         sim_h = _similar(ph, fh)
         sim_a = _similar(pa, fa)
         if sim_h < min_similarity or sim_a < min_similarity:
@@ -408,11 +410,14 @@ def _znajdz_wynik(
         # jak jego gorszy koniec.
         ocena = min(sim_h, sim_a)
         if najlepszy is None or ocena > najlepszy[0]:
-            najlepszy = (ocena, wynik, stats)
+            najlepszy = (ocena, fix)
 
     if najlepszy is None:
         return None
-    return najlepszy[1], najlepszy[2]
+    pelny = _fixture_to_result(najlepszy[1], api_key)
+    if pelny is None:
+        return None
+    return pelny[2], pelny[3]
 
 
 # Ile razy wracamy do jednego meczu, zanim uznamy go za nieodzyskiwalny.
