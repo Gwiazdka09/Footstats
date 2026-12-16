@@ -22,14 +22,20 @@ import json
 import html
 import logging
 import os
+import psycopg2
 import requests
 from datetime import datetime, timedelta
 from pathlib import Path
 from dotenv import load_dotenv
 
+from footstats.utils.db import connect as _connect
+
 load_dotenv()
 
 log = logging.getLogger(__name__)
+
+# Awarie bazy: psycopg2, RuntimeError z puli połączeń, OSError (sieć).
+_AWARIE_BAZY = (psycopg2.Error, RuntimeError, OSError)
 
 
 def _esc(v) -> str:
@@ -83,18 +89,89 @@ def _already_sent_recently(h: str) -> bool:
 
 
 def _mark_sent(h: str) -> None:
+    """Zapis znacznika do pliku. Błąd dysku nie może wywrócić wysyłki — tylko warning."""
     dzis = datetime.now().strftime("%Y-%m-%d")
     data = _wczytaj_dedup()
     data.setdefault(dzis, [])
     if h not in data[dzis]:
         data[dzis].append(h)
-    # Zachowaj tylko ostatnie 7 dni
+    _zapisz_dedup(data)
+
+
+def _zapisz_dedup(data: dict) -> None:
+    """Zapisuje ostatnie 7 dni historii; OSError → warning (bez cichego połykania)."""
     cutoff = sorted(data)[-7:]
-    _DEDUP_FILE.parent.mkdir(parents=True, exist_ok=True)
-    _DEDUP_FILE.write_text(
-        json.dumps({k: data[k] for k in cutoff}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    try:
+        _DEDUP_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _DEDUP_FILE.write_text(
+            json.dumps({k: data[k] for k in cutoff}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except OSError as e:
+        log.warning("Telegram: nie można zapisać pliku dedup %s — możliwa"
+                    " powtórna wysyłka: %s", _DEDUP_FILE, e)
+
+
+def _zwolnij_plik(h: str) -> None:
+    """Usuwa znacznik z pliku (wysyłka się nie udała — kolejny przebieg ponowi)."""
+    data = _wczytaj_dedup()
+    zmieniono = False
+    for dzien, hashe in data.items():
+        if h in hashe:
+            data[dzien] = [x for x in hashe if x != h]
+            zmieniono = True
+    if zmieniono:
+        _zapisz_dedup(data)
+
+
+# --- Dedup w Postgresie (Cloud Run ma ulotny dysk) -------------------------
+_SQL_CREATE_SENT = "CREATE TABLE IF NOT EXISTS telegram_sent (hash TEXT NOT NULL, sent_date DATE NOT NULL, PRIMARY KEY (hash, sent_date))"  # noqa: E501
+_SQL_CLAIM_SENT = "INSERT INTO telegram_sent (hash, sent_date) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM telegram_sent WHERE hash = ? AND sent_date >= ?) ON CONFLICT DO NOTHING RETURNING hash"  # noqa: E501
+_SQL_RELEASE_SENT = "DELETE FROM telegram_sent WHERE hash = ? AND sent_date = ?"
+
+
+def _db_dedup_wlaczony() -> bool:
+    return bool(os.getenv("DATABASE_URL", "").strip())
+
+
+def _zajmij_db(h: str) -> bool:
+    """Atomowe zajęcie hasha w bazie. True = wolno wysyłać, False = już wysłane."""
+    dzis = datetime.now().date()
+    okno = dzis - timedelta(days=_DEDUP_WINDOW_DAYS - 1)
+    with _connect() as conn:
+        conn.execute(_SQL_CREATE_SENT)
+        row = conn.execute(_SQL_CLAIM_SENT, (h, dzis, h, okno)).fetchone()
+    return row is not None
+
+
+def _zwolnij_db(h: str) -> None:
+    with _connect() as conn:
+        conn.execute(_SQL_RELEASE_SENT, (h, datetime.now().date()))
+
+
+def _zajmij_wysylke(h: str) -> bool:
+    """Zajmuje prawo do wysyłki PRZED wysłaniem. Baza, a przy jej braku/błędzie plik."""
+    if _db_dedup_wlaczony():
+        try:
+            return _zajmij_db(h)
+        except _AWARIE_BAZY as e:
+            log.warning("Telegram: dedup w bazie nie działa (%s) — fallback plikowy",
+                        type(e).__name__)
+    if _already_sent_recently(h):
+        return False
+    _mark_sent(h)
+    return True
+
+
+def _zwolnij_wysylke(h: str) -> None:
+    """Cofa zajęcie po nieudanej wysyłce, by kolejny przebieg mógł ponowić."""
+    if _db_dedup_wlaczony():
+        try:
+            _zwolnij_db(h)
+        except _AWARIE_BAZY as e:
+            log.warning("Telegram: nie udało się zwolnić znacznika w bazie (%s)",
+                        type(e).__name__)
+    _zwolnij_plik(h)
 
 
 def opisz_blad_bez_tokena(e: Exception, token: str | None = None) -> str:
@@ -221,7 +298,7 @@ def send_kupon(dane: dict, stawka_a: float = 10.0, stawka_b: float = 5.0) -> boo
     dane – słownik z kluczami: kupon_a, kupon_b, top3, ostrzezenia
     """
     h = _kupon_hash(dane)
-    if _already_sent_recently(h):
+    if not _zajmij_wysylke(h):
         return False  # identyczny kupon już wysłany w ostatnich 3 dniach
 
     dzis   = datetime.now().strftime("%d.%m.%Y %H:%M")
@@ -271,9 +348,12 @@ def send_kupon(dane: dict, stawka_a: float = 10.0, stawka_b: float = 5.0) -> boo
         linie.append(f"\n⚠️ {_esc(dane['ostrzezenia'])}")
 
     msg = "\n".join(linie)
-    ok  = _send(msg)
-    if ok:
-        _mark_sent(h)
+    ok = False
+    try:
+        ok = _send(msg)
+    finally:
+        if not ok:  # False albo wyjątek (propaguje dalej) — zwolnij zajęcie
+            _zwolnij_wysylke(h)
     return ok
 
 
