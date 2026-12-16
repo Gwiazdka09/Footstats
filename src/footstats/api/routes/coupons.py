@@ -87,6 +87,10 @@ class AnalyzeRequest(BaseModel):
     match_ids: List[Union[int, str]]
 
 
+# Kreator pokazuje mecze na najbliższe dni; zapas na przełożone terminy.
+_MAX_DNI_DO_MECZU = 14
+
+
 class SelectionItem(BaseModel):
     match_id: Union[int, str]
     home: str
@@ -94,6 +98,8 @@ class SelectionItem(BaseModel):
     tip: str
     odds: float
     win_prob: float
+    # Dzień meczu; bez niego noga rozgrywana później niż pierwsza nie ma jak się rozliczyć.
+    match_date: Optional[str] = None
 
 
 class KellyRequest(BaseModel):
@@ -227,10 +233,30 @@ def _waliduj_liczby_kuponu(stake: float | None, kursy: List[float]) -> float:
 def _data_iso(wartosc: str) -> str:
     """Zwraca 'RRRR-MM-DD' z daty ISO (także z czasem po dacie) albo rzuca 422."""
     try:
-        datetime.strptime(wartosc[:10], "%Y-%m-%d")
+        dzien = datetime.strptime(wartosc[:10], "%Y-%m-%d").date()
     except ValueError:
         raise _blad_liczb("Data meczu musi być w formacie RRRR-MM-DD")
-    return wartosc[:10]
+    # Postać kanoniczna: `strptime` przyjmuje też „2026-8-5”, które porównane
+    # jako tekst wypada po „2026-12-01” i przechodziło przez limity dat.
+    return dzien.isoformat()
+
+
+def _data_nogi(wartosc: Optional[str]) -> Optional[str]:
+    """Dzień meczu z kreatora: od dziś do _MAX_DNI_DO_MECZU dni naprzód.
+
+    Przeszła data to zakład na znany już wynik (ranking), odległa trzyma kupon
+    otwarty bez końca. „Dziś” liczone w UTC — data w Polsce nigdy nie jest
+    wcześniejsza, więc mecz dzisiejszy nie zostanie odrzucony po północy.
+    """
+    if not wartosc:
+        return None
+    dzien = _data_iso(wartosc)
+    dzis = datetime.now(timezone.utc).date()
+    if dzien < dzis.isoformat():
+        raise _blad_liczb("Mecz już się odbył — nie można postawić kuponu wstecz")
+    if dzien > (dzis + timedelta(days=_MAX_DNI_DO_MECZU)).isoformat():
+        raise _blad_liczb(f"Mecz może być najdalej za {_MAX_DNI_DO_MECZU} dni")
+    return dzien
 
 
 def _waliduj_liczbe_nog(liczba: int) -> None:
@@ -562,7 +588,10 @@ def place_coupon(req: PlaceCouponRequest, user_id: int = Depends(require_auth)):
             "place_coupon: total_odds od klienta (%s) różni się od wyliczonego (%s) — ignoruję",
             req.total_odds, total_odds,
         )
-    match_date = _data_iso(req.match_date) if req.match_date else None
+    daty_nog = [_data_nogi(s.match_date) for s in req.selections]
+    data_kuponu = _data_nogi(req.match_date)
+    znane_daty = [d for d in daty_nog if d]
+    match_date = min(znane_daty) if znane_daty else data_kuponu
     if not req.stake_pln or req.stake_pln < 2.0:
         raise HTTPException(status_code=400, detail="Minimalna stawka to 2.00 PLN")
     sql_salda = "SELECT balance FROM bankroll_state WHERE user_id = ?"
@@ -583,8 +612,9 @@ def place_coupon(req: PlaceCouponRequest, user_id: int = Depends(require_auth)):
             return {"ok": True, "validated": True, "stake_pln": req.stake_pln}
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         legs_json = json.dumps(
-            [{"home": s.home, "away": s.away, "tip": s.tip, "odds": s.odds, "decision_score": int(s.win_prob)}
-             for s in req.selections],
+            [{"home": s.home, "away": s.away, "tip": s.tip, "odds": s.odds,
+              "decision_score": int(s.win_prob), **({"match_date": d} if d else {})}
+             for s, d in zip(req.selections, daty_nog)],
             ensure_ascii=False,
         )
         coupon_row = conn.execute(

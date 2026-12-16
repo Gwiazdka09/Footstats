@@ -575,6 +575,9 @@ def run_evening_agent(date_str: str | None = None) -> dict:
                         record_closing_odds(pred_id, closing)
                     except (ImportError, ValueError, KeyError, OSError) as e:
                         log.debug("CLV dla predykcji %s nieustalone: %s", pred_id, e)
+                    except psycopg2.Error as e:
+                        # CLV to pomiar — awaria zapisu nie może zatrzymać rozliczania kuponów.
+                        log.warning("CLV dla predykcji %s niezapisane: %s", pred_id, e)
 
         # Zapisz per-leg wyniki do DB — tylko gdy cokolwiek się zmieniło
         if zmieniona:
