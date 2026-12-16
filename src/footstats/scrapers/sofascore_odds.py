@@ -161,14 +161,21 @@ def _names_match(team_name: str, away: str) -> bool:
     return team_similarity(team_name, away) >= PROG_DOPASOWANIA_MECZU
 
 
-def _find_event_id(page, team_id: int, away: str, data: str) -> Optional[int]:
-    """Szuka nadchodzacego wydarzenia drużyny `team_id` przeciwko `away` blisko daty `data`."""
+def _find_event_id(page, team_id: int, home: str, away: str, data: str) -> Optional[int]:
+    """Szuka wydarzenia `home` - `away` w terminie |różnica| <= 1 dzień od `data`.
+
+    Wymaga zgodności OBU stron w tej samej roli (gospodarz~gospodarz,
+    gość~gość): odwrócony rewanż to inny mecz z innymi kursami. Daty liczone w UTC.
+    """
     events_data = _sofa_fetch(page, f"/team/{team_id}/events/next/0")
     if not events_data:
         return None
 
     try:
-        target_date = datetime.fromisoformat(data).date()
+        cel = datetime.fromisoformat(data)
+        if cel.tzinfo is not None:
+            cel = cel.astimezone(timezone.utc)  # data docelowa tez w UTC
+        target_date = cel.date()
     except (ValueError, TypeError):
         target_date = None
 
@@ -177,7 +184,7 @@ def _find_event_id(page, team_id: int, away: str, data: str) -> Optional[int]:
     for ev in events_data.get("events", []):
         home_name = ev.get("homeTeam", {}).get("name", "")
         away_name = ev.get("awayTeam", {}).get("name", "")
-        if not (_names_match(home_name, away) or _names_match(away_name, away)):
+        if not (_names_match(home_name, home) and _names_match(away_name, away)):
             continue
 
         eid = ev.get("id")
@@ -189,10 +196,12 @@ def _find_event_id(page, team_id: int, away: str, data: str) -> Optional[int]:
 
         ts = ev.get("startTimestamp")
         try:
-            ev_date = datetime.fromtimestamp(ts).date()
+            ev_date = datetime.fromtimestamp(ts, tz=timezone.utc).date()
             diff = abs((ev_date - target_date).days)
         except (TypeError, ValueError, OSError, OverflowError):
-            diff = 99
+            continue  # brak poprawnej daty — nie da się zweryfikować terminu
+        if diff > 1:
+            continue
 
         if best_diff is None or diff < best_diff:
             best_diff, best_id = diff, eid
@@ -225,7 +234,7 @@ def fetch_odds(home: str, away: str, data: str, page=None) -> Optional[dict]:
             logger.info(f"[SofaScoreOdds] Nie znaleziono drużyny: {home}")
             return None
 
-        event_id = _find_event_id(page, team_id, away, data)
+        event_id = _find_event_id(page, team_id, home, away, data)
         if event_id is None:
             logger.info(f"[SofaScoreOdds] Nie znaleziono meczu: {home} vs {away} ({data})")
             return None
