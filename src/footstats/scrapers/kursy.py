@@ -17,6 +17,7 @@ import time
 import re
 from pathlib import Path
 from footstats.utils.paths import katalog_cache
+from footstats.utils.normalize import PROG_DOPASOWANIA_MECZU, team_similarity
 from datetime import datetime
 
 # Playwright musi być zainstalowany: pip install playwright && playwright install chromium
@@ -192,20 +193,29 @@ def scrape_betexplorer(liga_slug: str = "premier-league", headless: bool = True)
     return mecze_z_kursami
 
 
+def _para_pasuje(gospodarz: str, goscie: str, m_g: str, m_a: str) -> bool:
+    """Czy mecz z cache to ten sam mecz — OBIE strony przez `team_similarity`.
+
+    Zastępuje dopasowanie po podciągu ("legia" in "legia ii", pusty ciąg pasował
+    do wszystkiego). `team_similarity` zna rezerwy/młodzież i zwraca 0.0 dla pustych nazw.
+    """
+    if not all(str(n).strip() for n in (gospodarz, goscie, m_g, m_a)):
+        return False  # pusta nazwa nie moze pasowac do niczego
+    return (
+        team_similarity(gospodarz, m_g) >= PROG_DOPASOWANIA_MECZU
+        and team_similarity(goscie, m_a) >= PROG_DOPASOWANIA_MECZU
+    )
+
+
 def szukaj_kursy_meczu(gospodarz: str, goscie: str, liga: str = "premier-league") -> dict | None:
     """
     Szuka kursów dla konkretnego meczu w danych z Betexplorer.
-    Dopasowuje po częściowej nazwie (case-insensitive).
+    Dopasowuje przez `team_similarity` (obie strony, ten sam próg co closing_odds).
     """
     dane = scrape_betexplorer(liga)
-    g_low = gospodarz.lower()
-    a_low = goscie.lower()
 
     for mecz in dane:
-        m_g = mecz["gospodarz"].lower()
-        m_a = mecz["goscie"].lower()
-        # Dopasowanie: pełna nazwa lub pierwsze słowo
-        if (g_low in m_g or m_g in g_low) and (a_low in m_a or m_a in a_low):
+        if _para_pasuje(gospodarz, goscie, mecz["gospodarz"], mecz["goscie"]):
             return mecz
 
     logger.info(f"[Scraper] Nie znaleziono kursów dla: {gospodarz} vs {goscie}")
@@ -221,18 +231,13 @@ def najlepszy_kurs_z_cache(gospodarz: str, goscie: str) -> dict | None:
     if not CACHE_DIR.exists():
         return None
 
-    g_low = gospodarz.lower()
-    a_low = goscie.lower()
-
     for cache_file in CACHE_DIR.glob(f"*_{dzis}.json"):
         try:
             mecze = json.loads(cache_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         for mecz in mecze:
-            m_g = mecz.get("gospodarz", "").lower()
-            m_a = mecz.get("goscie", "").lower()
-            if (g_low in m_g or m_g in g_low) and (a_low in m_a or m_a in a_low):
+            if _para_pasuje(gospodarz, goscie, mecz.get("gospodarz", ""), mecz.get("goscie", "")):
                 return {"k1": mecz.get("k1"), "kX": mecz.get("kX"), "k2": mecz.get("k2")}
     return None
 

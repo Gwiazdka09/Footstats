@@ -1011,7 +1011,7 @@ def ai_sprawdz_kupon(picks_text: str, stawka: float = 5.0, wzorzec_ml: list = No
         for w in wzorzec_ml[:15]:
             g, a = w.get("gospodarz", ""), w.get("goscie", "")
             pw, pr, pp = w.get("pw", 0), w.get("pr", 0), w.get("pp", 0)
-            bt, o25 = w.get("bt", 0), w.get("o25", 0)
+            bt, o25 = w.get("bt") or 0, w.get("o25") or 0
             odds = w.get("odds") or {}
             mecze_ml.append(
                 f"  {g} vs {a}: 1={pw:.0f}% X={pr:.0f}% 2={pp:.0f}% "

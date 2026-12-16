@@ -283,14 +283,16 @@ def _bzz_parse_prob(pred_ml: dict) -> tuple:
       Format C: {home:55, draw:25, away:20}
       Format D: zagniezdzone {predictions:{...}} lub {prediction:{...}}
 
-    Zwraca (pw, pr, pp, bt, o25) jako procenty 0-100 lub None.
+    Zwraca (pw, pr, pp, bt, o25) jako procenty 0-100; bt/o25 = None gdy API ich
+    nie podalo (brak, nie 0%). Cala krotka = None, gdy brak 1X2.
     """
     if not pred_ml or not isinstance(pred_ml, dict):
         return None
 
     def p(v):
+        """Procent 0-100 albo None, gdy wartosci brak / nie da sie sparsowac."""
         if v is None:
-            return 0.0
+            return None
         try:
             f = float(str(v).strip().rstrip('%'))
             # UWAGA: granica 1.0 jest niejednoznaczna.
@@ -298,49 +300,64 @@ def _bzz_parse_prob(pred_ml: dict) -> tuple:
             #   0.55 → ulamek → *100 = 55.0  ✓
             #   1.0  → procent → 1.0          ✓ (1% to rzadkie ale poprawne)
             #   55.0 → procent → 55.0         ✓
+            # Ograniczenie: wartosc 0<f<1 jest ZAWSZE ulamkiem, wiec "0.5%"
+            # zapisane jako procent bylo by odczytane jako 50% (API tego nie robi).
             return f * 100 if 0 < f < 1.0 else f
         except (ValueError, TypeError):
-            return 0.0
+            return None
 
-    def norm(pw, pr, pp, bt=0.0, o25=0.0):
+    def p0(v):
+        """Jak `p`, ale dla 1X2: brak = 0.0 (suma < 5 odrzuca caly format)."""
+        w = p(v)
+        return 0.0 if w is None else w
+
+    def pierwsza(*wartosci):
+        """Pierwsza wartosc inna niz None (0 jest prawdziwa wartoscia)."""
+        return next((v for v in wartosci if v is not None), None)
+
+    def norm(pw, pr, pp, bt=None, o25=None):
+        """Normalizuje 1X2 do 100%; bt/o25 None zostaja None (brak, nie 0%)."""
         s = pw + pr + pp or 100.0
+
+        def klamra(v):
+            return None if v is None else round(min(max(v, 0), 100), 1)
+
         return (round(pw/s*100, 1), round(pr/s*100, 1),
                 round(100 - pw/s*100 - pr/s*100, 1),
-                round(min(max(bt, 0), 100), 1),
-                round(min(max(o25, 0), 100), 1))
+                klamra(bt), klamra(o25))
 
     # Format A: percent.home/draw/away (glowny format Bzzoiro)
     pct = pred_ml.get("percent") or pred_ml.get("percentages")
     if isinstance(pct, dict):
-        pw, pr, pp = p(pct.get("home")), p(pct.get("draw")), p(pct.get("away"))
+        pw, pr, pp = p0(pct.get("home")), p0(pct.get("draw")), p0(pct.get("away"))
         if pw + pr + pp > 5:
-            bt  = p(pct.get("btts") or pred_ml.get("btts", 0))
-            o25 = p(pct.get("over_2_5") or pred_ml.get("over_2_5", 0))
+            bt  = p(pierwsza(pct.get("btts"), pred_ml.get("btts")))
+            o25 = p(pierwsza(pct.get("over_2_5"), pred_ml.get("over_2_5")))
             return norm(pw, pr, pp, bt, o25)
 
     # Format B: home_win_prob / draw_prob / away_win_prob
     if "home_win_prob" in pred_ml:
-        pw = p(pred_ml.get("home_win_prob"))
-        pr = p(pred_ml.get("draw_prob"))
-        pp = p(pred_ml.get("away_win_prob"))
+        pw = p0(pred_ml.get("home_win_prob"))
+        pr = p0(pred_ml.get("draw_prob"))
+        pp = p0(pred_ml.get("away_win_prob"))
         if pw + pr + pp > 5:
             return norm(pw, pr, pp,
-                        p(pred_ml.get("btts", 0)),
-                        p(pred_ml.get("over_2_5", 0)))
+                        p(pred_ml.get("btts")),
+                        p(pred_ml.get("over_2_5")))
 
     # Format E: prob_home_win / prob_draw / prob_away_win (aktualny /predictions/ API)
     if "prob_home_win" in pred_ml:
-        pw = p(pred_ml.get("prob_home_win"))
-        pr = p(pred_ml.get("prob_draw"))
-        pp = p(pred_ml.get("prob_away_win"))
+        pw = p0(pred_ml.get("prob_home_win"))
+        pr = p0(pred_ml.get("prob_draw"))
+        pp = p0(pred_ml.get("prob_away_win"))
         if pw + pr + pp > 5:
             return norm(pw, pr, pp,
-                        p(pred_ml.get("prob_btts_yes", 0)),
-                        p(pred_ml.get("prob_over_25", 0)))
+                        p(pred_ml.get("prob_btts_yes")),
+                        p(pred_ml.get("prob_over_25")))
 
     # Format C: home/draw/away bezposrednio
     if all(k in pred_ml for k in ("home", "draw", "away")):
-        pw, pr, pp = p(pred_ml["home"]), p(pred_ml["draw"]), p(pred_ml["away"])
+        pw, pr, pp = p0(pred_ml["home"]), p0(pred_ml["draw"]), p0(pred_ml["away"])
         if pw + pr + pp > 5:
             return norm(pw, pr, pp)
 

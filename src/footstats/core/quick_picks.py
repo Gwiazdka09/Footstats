@@ -259,8 +259,12 @@ def szybkie_pewniaczki_2dni(
             pp  = round(pp_raw / _s1x2 * 100.0, 1)
         else:
             pw = pr = pp = round(100.0 / 3.0, 1)
-        bt  = round(bt_raw, 1)
-        o25 = round(o25_raw, 1)
+        # bt/o25 z parsera moga byc None (Bzzoiro ich nie podalo). Do ensemble
+        # idzie None (ramie Poissona nie jest rozcienczane zerem), a do pol
+        # kandydata 0.0 = brak sygnalu (konwencja `quick_picks`).
+        bt_ml, o25_ml = bt_raw, o25_raw
+        bt  = round(bt_raw or 0.0, 1)
+        o25 = round(o25_raw or 0.0, 1)
         u25 = round(100.0 - o25, 1)
 
         # ── 11.4+11.9: Poisson ensemble z fortress/h2h — blend z Bzzoiro ──
@@ -320,7 +324,7 @@ def szybkie_pewniaczki_2dni(
                     # ENSEMBLE_MARKET_WEIGHT po rozliczeniu). Kopie — nie mutujemy.
                     _arm_pois = dict(_p_pois)
                     if ma_ml:
-                        _p_bzz  = {"pw": pw, "pr": pr, "pp": pp, "bt": bt, "o25": o25}
+                        _p_bzz  = {"pw": pw, "pr": pr, "pp": pp, "bt": bt_ml, "o25": o25_ml}
                         _arm_rynek = dict(_p_bzz)
                         _w_rynek = effective_market_weight(liga)
                         _fin = ensemble_probs(_p_pois, _p_bzz, liga=liga)
