@@ -17,6 +17,7 @@ import logging
 from datetime import date, datetime, timedelta
 from dotenv import load_dotenv
 
+from footstats.utils.betting import gole_90min_z_fixture
 from footstats.utils.normalize import _norm_ascii, team_similarity
 
 import requests
@@ -247,11 +248,11 @@ def _fixture_to_result(fixture: dict, api_key: str = None) -> tuple[str, str, st
     status = fixture.get("fixture", {}).get("status", {}).get("short", "")
     if status not in ("FT", "AET", "PEN"):
         return None
-    goals  = fixture.get("goals", {})
-    home_g = goals.get("home")
-    away_g = goals.get("away")
-    if home_g is None or away_g is None:
+    # AET/PEN: `goals` to wynik po dogrywce — rozliczamy 90 minutami (score.fulltime).
+    gole = gole_90min_z_fixture(fixture)
+    if gole is None:
         return None
+    home_g, away_g = gole
     teams  = fixture.get("teams", {})
     home   = teams.get("home", {}).get("name", "")
     away   = teams.get("away", {}).get("name", "")

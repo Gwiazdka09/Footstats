@@ -36,7 +36,7 @@ from footstats.core.coupon_tracker import (
     STATUS_ACTIVE,
 )
 from footstats.core.backtest import init_db, update_result
-from footstats.utils.betting import oblicz_tip_correct
+from footstats.utils.betting import gole_90min_z_fixture, oblicz_tip_correct
 from footstats.core.bankroll import credit_win
 
 import logging
@@ -66,10 +66,11 @@ def _wynik_z_fixture(fixture: dict) -> tuple[str, str, str] | None:
     teams = fixture.get("teams", {})
     home = teams.get("home", {}).get("name", "")
     away = teams.get("away", {}).get("name", "")
-    goals = fixture.get("goals", {})
-    hg, ag = goals.get("home"), goals.get("away")
-    if hg is None or ag is None:
+    # AET/PEN: `goals` to wynik po dogrywce — rozliczamy 90 minutami (score.fulltime).
+    gole = gole_90min_z_fixture(fixture)
+    if gole is None:
         return None
+    hg, ag = gole
     wynik = f"{hg}-{ag}"
     halftime = fixture.get("score", {}).get("halftime", {})
     ht_h, ht_a = halftime.get("home"), halftime.get("away")

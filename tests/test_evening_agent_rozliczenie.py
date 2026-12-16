@@ -54,9 +54,10 @@ def _fixture(home: str, away: str, hg=2, ag=1, status="FT", fid=1, ht=None) -> d
 
 # ── _wynik_z_fixture ────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("status", ["FT", "AET", "PEN"])
+# AET/PEN (wynik 90 min z score.fulltime): tests/test_wynik_90min_aet_pen.py
+@pytest.mark.parametrize("status", ["FT"])
 def test_mecz_zakonczony_daje_wynik(status):
-    """Dogrywka i karne to nadal zakończony mecz."""
+    """Zakończony mecz (FT) daje wynik."""
     assert ea._wynik_z_fixture(_fixture("Legia", "Lech", status=status)) == ("Legia", "Lech", "2-1")
 
 
