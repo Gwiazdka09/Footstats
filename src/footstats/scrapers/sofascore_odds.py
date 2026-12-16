@@ -16,7 +16,8 @@ Użycie:
 
 import json
 import logging
-from datetime import datetime
+import re
+from datetime import datetime, timezone
 from pathlib import Path
 from footstats.utils.paths import katalog_cache
 from typing import Optional
@@ -84,6 +85,20 @@ def fractional_to_decimal(fractional: str) -> Optional[float]:
         return None
 
 
+def _linia_ou(market: dict, choice: dict) -> Optional[float]:
+    """Linia goli wyboru O/U: choiceGroup/handicap wyboru lub rynku, w ostatecznosci liczba z nazwy."""
+    for zrodlo in (choice.get("choiceGroup"), choice.get("handicap"),
+                   market.get("choiceGroup"), market.get("handicap")):
+        if zrodlo is None:
+            continue
+        try:
+            return float(zrodlo)
+        except (TypeError, ValueError):
+            continue
+    m = re.search(r"\d+(?:\.\d+)?", choice.get("name", "") or "")
+    return float(m.group()) if m else None
+
+
 def _parse_markets(odds_json: dict) -> dict:
     """Parsuje JSON odds SofaScore (/event/{id}/odds/1/all) do płaskiego dict."""
     result: dict = {}
@@ -108,6 +123,9 @@ def _parse_markets(odds_json: dict) -> dict:
 
         elif name in _MARKET_OU25:
             for ch in choices:
+                # Tylko linia dokladnie 2.5 — inne linie nie moga nadpisac kursu.
+                if _linia_ou(market, ch) != 2.5:
+                    continue
                 dec = fractional_to_decimal(ch.get("fractionalValue", ""))
                 if dec is None:
                     continue

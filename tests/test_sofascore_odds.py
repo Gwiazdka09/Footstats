@@ -76,6 +76,50 @@ class TestParseMarkets:
         assert result["over_2_5"] == 1.8
         assert result["under_2_5"] == 2.1
 
+    def test_ou_ignoruje_inne_linie_niz_2_5(self):
+        """Linie 1.5/3.5 nie moga nadpisac over_2_5/under_2_5."""
+        odds_json = {
+            "markets": [
+                {
+                    "marketName": "Match goals",
+                    "choices": [
+                        {"name": "Over", "choiceGroup": "2.5", "fractionalValue": "4/5"},
+                        {"name": "Under", "choiceGroup": "2.5", "fractionalValue": "11/10"},
+                    ],
+                },
+                {
+                    "marketName": "Match goals",
+                    "choices": [
+                        {"name": "Over", "choiceGroup": "3.5", "fractionalValue": "3/1"},
+                        {"name": "Under", "choiceGroup": "3.5", "fractionalValue": "1/5"},
+                    ],
+                },
+                {
+                    "marketName": "Match goals",
+                    "choices": [
+                        {"name": "Over 1.5", "fractionalValue": "1/4"},
+                        {"name": "Under 1.5", "fractionalValue": "3/1"},
+                    ],
+                },
+            ]
+        }
+        result = so._parse_markets(odds_json)
+        assert result["over_2_5"] == 1.8
+        assert result["under_2_5"] == 2.1
+
+    def test_ou_bez_linii_2_5_nie_wstawia_kluczy(self):
+        odds_json = {
+            "markets": [
+                {
+                    "marketName": "Match goals",
+                    "choices": [
+                        {"name": "Over", "choiceGroup": "3.5", "fractionalValue": "3/1"},
+                    ],
+                }
+            ]
+        }
+        assert so._parse_markets(odds_json) == {}
+
     def test_parsuje_btts(self):
         odds_json = {
             "markets": [
