@@ -131,3 +131,23 @@ def test_czlon_w_kombinacji_bb():
 
 def test_kombinacja_pudlo_gdy_czlon_nietrafiony():
     assert oblicz_tip_correct("BB: 1 + Gospodarz strzeli 1.5+", "1-0") == 0
+
+
+import pytest as _pytest
+
+from footstats.utils.betting import oblicz_tip_correct as _otc
+
+
+@_pytest.mark.parametrize("tip,wynik,oczekiwane", [
+    ("GOSPODARZ OVER 1.5 (Szansa: 72%)", "0-2", 0),
+    ("GOŚCIE OVER 0.5", "1-0", 0),
+    ("GOSCIE OVER 0.5", "1-0", 0),
+    ("GOŚCIE OVER 0.5", "1-1", 1),
+    ("1 OVER 0.5 (Szansa: 80%)", "0-2", 0),
+    ("1 Over 0.5", "1-0", 1),
+    ("Over 2.5", "2-1", 1),
+    ("KARTKI UNDER 4.5", "1-1", None),
+    ("ROŻNE OVER 8.5", "3-0", None),
+])
+def test_gole_druzyny_z_sufiksem_i_nieznane_rynki(tip, wynik, oczekiwane):
+    assert _otc(tip, wynik) == oczekiwane
