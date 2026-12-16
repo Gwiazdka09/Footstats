@@ -3,35 +3,45 @@
 from __future__ import annotations
 
 import os
+import threading
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import psycopg2.pool
 
 _pool: "psycopg2.pool.ThreadedConnectionPool | None" = None
+# Blokada inicjalizacji puli — bez niej równoległe wątki tworzą wiele pul (wyciek połączeń).
+_pool_lock = threading.Lock()
 
 
 def _get_pool() -> "psycopg2.pool.ThreadedConnectionPool":
     global _pool
     if _pool is None:
-        import psycopg2.pool as _pg_pool
-        url = os.environ.get("DATABASE_URL")
-        if not url:
-            try:
-                from dotenv import load_dotenv
-                from pathlib import Path
-                load_dotenv(Path(__file__).parents[3] / ".env")
-                url = os.environ.get("DATABASE_URL")
-            except ImportError:
-                pass
-        if not url:
-            raise RuntimeError("DATABASE_URL env var not set — dodaj connection string Supabase do Cloud Run")
-        # Keepalives zapobiegają zrywaniu idle connections przez pooler Supabase/firewall.
-        _pool = _pg_pool.ThreadedConnectionPool(
-            minconn=1, maxconn=10, dsn=url,
-            keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=5,
-        )
+        with _pool_lock:
+            # Double-checked locking: drugi wątek zastaje już gotową pulę.
+            if _pool is None:
+                _pool = _utworz_pule()
     return _pool
+
+
+def _utworz_pule() -> "psycopg2.pool.ThreadedConnectionPool":
+    import psycopg2.pool as _pg_pool
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        try:
+            from dotenv import load_dotenv
+            from pathlib import Path
+            load_dotenv(Path(__file__).parents[3] / ".env")
+            url = os.environ.get("DATABASE_URL")
+        except ImportError:
+            pass
+    if not url:
+        raise RuntimeError("DATABASE_URL env var not set — dodaj connection string Supabase do Cloud Run")
+    # Keepalives zapobiegają zrywaniu idle connections przez pooler Supabase/firewall.
+    return _pg_pool.ThreadedConnectionPool(
+        minconn=1, maxconn=10, dsn=url,
+        keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=5,
+    )
 
 
 def _natywna(v):
@@ -125,18 +135,32 @@ class _Conn:
     def rollback(self) -> None:
         self._raw.rollback()
 
-    def close(self) -> None:
-        _get_pool().putconn(self._raw)  # type: ignore[arg-type]
+    def close(self, broken: bool = False) -> None:
+        # Zepsuta/zamknięta conn wraca do puli z close=True, by pula jej nie recyklowała.
+        stan = getattr(self._raw, "closed", 0)
+        zamknieta = isinstance(stan, int) and stan > 0
+        pool = _get_pool()
+        if broken or zamknieta:
+            pool.putconn(self._raw, close=True)  # type: ignore[arg-type]
+        else:
+            pool.putconn(self._raw)  # type: ignore[arg-type]
 
     def __enter__(self) -> "_Conn":
         return self
 
     def __exit__(self, exc_type, *_) -> bool:
-        if exc_type:
-            self.rollback()
-        else:
-            self.commit()
-        self.close()
+        zepsuta = False
+        try:
+            if exc_type:
+                self.rollback()
+            else:
+                self.commit()
+        except Exception:
+            # Commit/rollback padł — conn jest podejrzana; oddaj zamkniętą i przepuść błąd.
+            zepsuta = True
+            raise
+        finally:
+            self.close(broken=zepsuta)
         return False
 
 
