@@ -155,31 +155,45 @@ _COUNTRY_ALIASES: dict[str, str] = {
 }
 
 
-def _match_score(mecz: dict, gosp: str, gosc: str) -> int:
+def _wyniki_stron(mecz: dict, gosp: str, gosc: str) -> tuple[int, int]:
     """
-    Liczy podobieństwo nazw drużyn (nasze gosp/gosc vs team1/team2 ze STS).
+    Podobieństwo nazw drużyn osobno dla gospodarza i gościa (nasze vs team1/team2 ze STS).
     Stosuje _COUNTRY_ALIASES, żeby np. "South Korea"/"Czechia" (predykcje, EN)
     dopasować do "Korea Południowa"/"Czechy" (STS, PL).
     """
-    score = 0
+    wyniki = []
     for nasze, ich in ((gosp, mecz.get("team1", "")), (gosc, mecz.get("team2", ""))):
+        score = 0
         n = _strip_diacritics(str(nasze)).lower()
         i = _strip_diacritics(str(ich)).lower()
         n = _COUNTRY_ALIASES.get(n, n)
         if n == i:
-            score += 2
-            continue
-        for slowo in n.split():
-            if len(slowo) > 3 and slowo in i:
-                score += 1
-    return score
+            score = 2
+        else:
+            for slowo in n.split():
+                if len(slowo) > 3 and slowo in i:
+                    score += 1
+        wyniki.append(score)
+    return wyniki[0], wyniki[1]
+
+
+def _match_score(mecz: dict, gosp: str, gosc: str) -> int:
+    """Łączne podobieństwo obu stron (suma wyników gospodarza i gościa)."""
+    return sum(_wyniki_stron(mecz, gosp, gosc))
 
 
 def znajdz_kurs(gosp: str, gosc: str, oferta: list[dict], min_score: int = 2) -> dict | None:
-    """Znajduje najlepiej pasujący mecz w ofercie STS po nazwach drużyn."""
+    """Znajduje najlepiej pasujący mecz w ofercie STS po nazwach drużyn.
+
+    Wymaga dopasowania OBU stron (każda >= 1) — sama zgodność jednej drużyny
+    (np. ten sam gospodarz, inny rywal) to inny mecz.
+    """
     best, best_score = None, 0
     for m in oferta:
-        s = _match_score(m, gosp, gosc)
+        s_gosp, s_gosc = _wyniki_stron(m, gosp, gosc)
+        if s_gosp < 1 or s_gosc < 1:
+            continue
+        s = s_gosp + s_gosc
         if s > best_score:
             best_score, best = s, m
     return best if best_score >= min_score else None
