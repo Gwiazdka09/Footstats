@@ -22,6 +22,7 @@ const CouponWizard = ({ apiFetch, onComplete, onCancel, initialProposal }) => {
           tip: leg.tip,
           odds: leg.odds,
           win_prob: leg.prob,
+          match_date: leg.data || undefined,
         }))
       : []
   );
@@ -148,7 +149,11 @@ const CouponWizard = ({ apiFetch, onComplete, onCancel, initialProposal }) => {
       await apiFetch('/coupon/place', {
         method: 'POST',
         body: JSON.stringify({
-          selections,
+          // Dzień meczu przy każdej nodze: bez niego serwer szuka wyniku tylko w dniu zapisu.
+          selections: selections.map(s => ({
+            ...s,
+            match_date: s.match_date || analysis.find(m => m.id === s.match_id)?.data || undefined,
+          })),
           total_odds: totalOdds,
           stake_pln: stake,
           match_date: new Date().toISOString().split('T')[0]

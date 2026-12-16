@@ -168,3 +168,24 @@ def test_sprawdzone_liczy_wszystkie_wpisy(dziennik):
     dziennik["pending"] = [_wpis(i, home=f"K{i}") for i in range(1, 4)]
 
     assert kr.rozlicz_dziennik()["sprawdzone"] == 3
+
+
+def test_awaria_flashscore_liczona_jako_blad_a_nie_brak_wyniku(monkeypatch):
+    """Wyjątek z prawdziwego źródła (bez podmiany `_znajdz_wynik_meczu`) ma
+    trafić do `bledy`, a nie po cichu do `bez_wyniku`."""
+    import footstats.scrapers.flashscore_results as fs
+
+    def pada(home, away, data):
+        raise RuntimeError("FlashScore padl")
+
+    monkeypatch.setattr(fs, "get_match_result", pada)
+    monkeypatch.setattr(
+        kr, "pobierz_nierozliczone",
+        lambda dni_wstecz=14: [{"id": 1, "team_home": "A", "team_away": "B",
+                                "match_date": "2026-12-01"}],
+    )
+
+    raport = kr.rozlicz_dziennik(dry_run=True)
+
+    assert raport["bledy"] == 1
+    assert raport["bez_wyniku"] == 0

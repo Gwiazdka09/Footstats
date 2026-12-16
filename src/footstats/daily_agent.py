@@ -15,6 +15,7 @@ import logging
 import os
 from datetime import datetime
 
+import psycopg2
 from rich.panel import Panel
 
 from footstats.utils.normalize import (
@@ -423,7 +424,7 @@ def _weryfikuj_noge(z: dict, indeks: dict, usuniete: list[str]) -> dict | None:
     """
     Weryfikuje pojedynczą nogę (top3 row lub zdarzenie kuponu):
     - mecz musi istnieć w Bzzoiro i mieć realny kurs dla typu (inaczej usuń)
-    - podmienia kurs na rzeczywisty Bzzoiro/BetExplorer (anty-halucynacja Groq)
+    - podmienia kurs na rzeczywisty Bzzoiro (anty-halucynacja Groq)
     - twardy filtr longshotów (17.2)
     Zwraca zmodyfikowaną nogę lub None jeśli odrzucona (dopisuje powód do `usuniete`).
     """
@@ -460,21 +461,6 @@ def _weryfikuj_noge(z: dict, indeks: dict, usuniete: list[str]) -> dict | None:
     z["mecz"]      = f"{wpis['gospodarz']} vs {wpis['goscie']}"
     z["_verified"] = True
     z["_data"]     = wpis.get("data", "")
-
-    # 11.6: Arbitraż — porównaj z BetExplorer cache (bez Playwright)
-    try:
-        from footstats.scrapers.kursy import najlepszy_kurs_z_cache
-        be = najlepszy_kurs_z_cache(wpis["gospodarz"], wpis["goscie"])
-        if be:
-            _be_map = {"odds_1": be.get("k1"), "odds_x": be.get("kX"), "odds_2": be.get("k2")}
-            be_kurs = _be_map.get(odds_key)
-            if be_kurs and be_kurs > z["kurs"]:
-                z["kurs"]   = float(be_kurs)
-                z["_zrodlo"] = "betexplorer"
-    except (ImportError, AttributeError, TypeError) as e:
-        log.warning("Arbitraz BetExplorer niedostepny dla %s-%s (%s: %s) —"
-                    " noga zostaje przy kursie z pierwszego zrodla, nie z najlepszego",
-                    wpis.get("gospodarz"), wpis.get("goscie"), type(e).__name__, e)
 
     # FAZA 17.2: twardy filtr longshotów (na finalnym kursie + pred Poissona)
     powod = _powod_odrzucenia_longshot(typ_raw, z.get("kurs"), wpis.get("pred") or {})
@@ -692,6 +678,7 @@ from footstats.core.daily_phases import _dodaj_kelly, _waliduj_kupon_groq
 # ── Ensemble + faza final + decision score helpers (core/daily_phases.py) ──
 from footstats.core.daily_phases import (
     _apply_national_lambda,
+    _synchronizuj_pred,
     _oblicz_roznica_modeli,
     _enrichuj_finalna_faza,
     _zapisz_next_final_txt,
@@ -997,8 +984,8 @@ def main():
     try:
         from footstats.db.migrations import run_migrations
         run_migrations()
-    except (OSError, ValueError, RuntimeError, ImportError) as e:
-        log.warning("Migracje pominięte przy starcie joba: %s", e)
+    except (OSError, ValueError, RuntimeError, ImportError, psycopg2.Error) as e:
+        log.error("Migracje pominięte przy starcie joba: %s", e)
 
     # Krok 0: Auto-update wynikow pending meczow (pomijamy w dry-run)
     _sep("KROK 0 — Auto-update wynikow")
@@ -1091,32 +1078,6 @@ def main():
     # Ensemble: oblicz roznica_modeli (Poisson vs Bzzoiro) dla każdego kandydata
     _oblicz_roznica_modeli(wyniki)
 
-    # xG prefetch z Understat (wypełnia cache przed pętlą Poissona)
-    try:
-        from footstats.scrapers.understat_xg import (
-            UNDERSTAT_LIGI, fetch_league_team_xg, _to_slug, _cache_get,
-        )
-        from datetime import datetime as _dt
-        _season = _dt.now().year if _dt.now().month >= 7 else _dt.now().year - 1
-        _teams = {w.get("gospodarz", "") for w in wyniki} | {w.get("goscie", "") for w in wyniki}
-        _missing = [t for t in _teams if t and not _cache_get(_to_slug(t), _season)]
-        if _missing:
-            # Tabela ligi zapełnia cache ~20 drużyn jednym pobraniem. Understat nie
-            # embeduje już danych w HTML, więc per drużyna = osobne chromium.
-            console.print(f"[dim]xG prefetch: {len(_missing)} drużyn bez cache...[/dim]")
-            for _liga_key in dict.fromkeys(UNDERSTAT_LIGI.values()):
-                try:
-                    fetch_league_team_xg(_liga_key, _season)
-                except (OSError, ValueError, RuntimeError) as e:
-                    log.warning("Prefetch xG dla ligi %s nieudany (%s: %s) —"
-                                " druzyny tej ligi jada bez xG",
-                                _liga_key, type(e).__name__, e)
-                if not [t for t in _missing if not _cache_get(_to_slug(t), _season)]:
-                    break
-    except (ImportError, AttributeError) as e:
-        log.warning("Podsystem xG (understat) niedostepny (%s: %s) —"
-                    " CALY przebieg leci bez xG", type(e).__name__, e)
-
     # -- Dziennik kalibracyjny: zapisz KAŻDĄ ocenę modelu PRZED filtrami ──────
     #
     # Filtry niżej istnieją po to, żeby wybrać co OBSTAWIĆ, i słusznie są ostre:
@@ -1207,6 +1168,7 @@ def main():
                     if d_over or d_btts:
                         k["o25"] = max(0.0, min(100.0, (k.get("o25") or 0.0) + d_over))
                         k["bt"]  = max(0.0, min(100.0, (k.get("bt")  or 0.0) + d_btts))
+                        _synchronizuj_pred(k)
         except ImportError as e:
             log.warning("Baza sedziow niedostepna (%s) — korekta o25/btts"
                         " po sedzim NIE zostala zastosowana w tym przebiegu", e)

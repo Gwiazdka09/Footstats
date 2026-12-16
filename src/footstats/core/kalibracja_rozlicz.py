@@ -38,14 +38,9 @@ def _znajdz_wynik_meczu(home: str, away: str, data: str) -> str | None:
     pokrywa ligi spoza fdb: POL/AUT/BEL/SCO). API-Football świadomie pominięte —
     darmowy plan nie ma dostępu do potrzebnych endpointów (stan 2026-08-05).
     """
-    try:
-        from footstats.scrapers.flashscore_results import get_match_result
-        wynik = get_match_result(home, away, data)
-        if wynik:
-            return wynik
-    except _AWARIE_WPISU as e:
-        log.debug("kalibracja: FlashScore nie dal wyniku (%s vs %s): %s", home, away, e)
-    return None
+    # Wyjątki źródła celowo lecą dalej: `rozlicz_dziennik` zlicza je w `bledy`.
+    from footstats.scrapers.flashscore_results import get_match_result
+    return get_match_result(home, away, data) or None
 
 
 def rozlicz_dziennik(dni_wstecz: int = _DNI_WSTECZ, dry_run: bool = False) -> dict:
