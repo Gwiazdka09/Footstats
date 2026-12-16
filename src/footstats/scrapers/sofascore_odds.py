@@ -254,5 +254,7 @@ def fetch_odds(home: str, away: str, data: str, page=None) -> Optional[dict]:
         return odds or None
     finally:
         if own_session:
-            browser.close()
-            p.stop()
+            try:
+                browser.close()
+            finally:
+                p.stop()  # zawsze, także gdy close() rzuci wyjątek
