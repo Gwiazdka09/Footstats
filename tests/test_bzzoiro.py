@@ -315,16 +315,43 @@ def test_get_nie_ponawia_przy_bledzie_klienta(siec):
 # ── predykcje_tygodnia ──────────────────────────────────────────────────────
 
 def _pred(**nadpisz) -> dict:
+    """Element /api/v2/predictions/ (kształt sprawdzony na żywym API 17.12.2026)."""
     ev = {"id": 7, "home_team": "Legia", "away_team": "Lech",
-          "league": {"name": "Ekstraklasa"}, "event_date": "2026-08-02T20:30:00Z",
-          "status": "notstarted", "odds_home": 2.1, "odds_draw": 3.4,
-          "odds_away": 3.6, "odds_over_25": 1.9, "odds_under_25": 1.95,
-          "odds_btts_yes": 1.8}
+          "league_id": 202, "league_name": "Ekstraklasa",
+          "event_date": "2026-08-02T20:30:00Z", "status": "notstarted"}
     ev.update(nadpisz.pop("event", {}))
-    p = {"event": ev, "prob_home_win": 55, "prob_draw": 25, "prob_away_win": 20,
-         "most_likely_score": "2-1"}
+    markets = {
+        "match_result":   {"prob_home": 55, "prob_draw": 25, "prob_away": 20,
+                           "predicted": "H"},
+        "expected_goals": {"home": 1.6, "away": 1.1},
+        "over_under":     {"prob_over_15": 75.0, "prob_over_25": 52.0,
+                           "prob_over_35": 28.0},
+        "btts":           {"prob_yes": 51.0},
+        "score":          {"most_likely": nadpisz.pop("most_likely_score", "2-1")},
+    }
+    p = {"id": 1, "event": ev, "markets": markets,
+         "model": {"confidence": 0.55, "version": "dc-blend-v1"}}
     p.update(nadpisz)
     return p
+
+
+def _kurs(eid: int, market: str, outcome: str, cena: float) -> dict:
+    """Wiersz /api/v2/odds/ (bookmaker_slug=consensus)."""
+    return {"event_id": eid, "market": market, "outcome": outcome,
+            "bookmaker_slug": "consensus", "decimal_odds": cena}
+
+
+def _strona(wiersze: list, nastepna: str | None = None) -> "_Resp":
+    return _Resp(200, {"count": len(wiersze), "next": nastepna, "results": wiersze})
+
+
+_KURSY_7 = [
+    _strona([_kurs(7, "1x2", "HOME", 2.1), _kurs(7, "1x2", "DRAW", 3.4),
+             _kurs(7, "1x2", "AWAY", 3.6), _kurs(99, "1x2", "HOME", 9.9)]),
+    _strona([_kurs(7, "over_under_25", "over", 1.9),
+             _kurs(7, "over_under_25", "under", 1.95)]),
+    _strona([_kurs(7, "btts", "yes", 1.8), _kurs(7, "btts", "no", 2.0)]),
+]
 
 
 def test_predykcje_mapuja_pola_meczu(siec):
@@ -337,10 +364,32 @@ def test_predykcje_mapuja_pola_meczu(siec):
     assert (w["data"], w["godzina"]) == ("2026-08-02", "20:30")
 
 
-def test_liga_jako_tekst_tez_obslugiwana(siec):
-    siec["odpowiedzi"] = [_Resp(200, {"results": [_pred(event={"league": "Serie A"})]})]
+def test_brak_nazwy_ligi_to_znak_zapytania(siec):
+    siec["odpowiedzi"] = [_Resp(200, {"results": [_pred(event={"league_name": None})]})]
 
-    assert BzzoiroClient("k").predykcje_tygodnia()[0]["liga"] == "Serie A"
+    assert BzzoiroClient("k").predykcje_tygodnia()[0]["liga"] == "?"
+
+
+def test_v2_prawdopodobienstwa_w_formacie_parsera(siec):
+    """markets.* z v2 trafia do pred_ml w formacie, który rozumie _bzz_parse_prob."""
+    siec["odpowiedzi"] = [_Resp(200, {"results": [_pred()]})]
+
+    ml = BzzoiroClient("k").predykcje_tygodnia()[0]["pred_ml"]
+
+    assert (ml["prob_home_win"], ml["prob_draw"], ml["prob_away_win"]) == (55, 25, 20)
+    assert (ml["prob_over_25"], ml["prob_btts_yes"]) == (52.0, 51.0)
+    assert (ml["expected_home_goals"], ml["expected_away_goals"]) == (1.6, 1.1)
+    assert _bzz_parse_prob(ml)[:3] == (55.0, 25.0, 20.0)
+
+
+def test_v2_brak_btts_i_over_to_none_nie_zero(siec):
+    p = _pred()
+    del p["markets"]["btts"], p["markets"]["over_under"]
+    siec["odpowiedzi"] = [_Resp(200, {"results": [p]})]
+
+    ml = BzzoiroClient("k").predykcje_tygodnia()[0]["pred_ml"]
+
+    assert ml["prob_btts_yes"] is None and ml["prob_over_25"] is None
 
 
 def test_najbardziej_prawdopodobny_wynik_rozbity_na_gole(siec):
@@ -375,27 +424,61 @@ def test_brak_wyniku_daje_remis_a_nie_wygrana(siec, puste):
 def test_brak_prawdopodobienstw_to_brak_pred_ml(siec):
     """Mecz bez ML ma mieć `pred_ml=None`, nie słownik zer udający predykcję."""
     p = _pred()
-    del p["prob_home_win"]
+    del p["markets"]["match_result"]
     siec["odpowiedzi"] = [_Resp(200, {"results": [p]})]
 
     assert BzzoiroClient("k").predykcje_tygodnia()[0]["pred_ml"] is None
 
 
 def test_kursy_zmapowane(siec):
-    siec["odpowiedzi"] = [_Resp(200, {"results": [_pred()]})]
+    """v2 nie ma kursów w obiekcie meczu — idą z hurtowego /odds/ (konsensus)."""
+    siec["odpowiedzi"] = [_Resp(200, {"count": 1, "next": None, "results": [_pred()]}), *_KURSY_7]
 
     odds = BzzoiroClient("k").predykcje_tygodnia()[0]["odds"]
 
-    assert odds["home"] == 2.1
-    assert odds["over_2_5"] == 1.9
-    assert odds["btts"] == 1.8
+    assert odds == {"home": 2.1, "draw": 3.4, "away": 3.6,
+                    "over_2_5": 1.9, "under_2_5": 1.95, "btts": 1.8}
 
 
-def test_brak_kursow_to_none(siec):
-    ev = {"odds_home": None}
-    siec["odpowiedzi"] = [_Resp(200, {"results": [_pred(event=ev)]})]
+def test_kursy_pobierane_hurtem_po_rynkach(siec):
+    siec["odpowiedzi"] = [_Resp(200, {"count": 1, "next": None, "results": [_pred()]}), *_KURSY_7]
+
+    BzzoiroClient("k").predykcje_tygodnia()
+
+    zapytania = [(u, p) for u, p in siec["wywolania"] if u.endswith("/odds/")]
+    assert [p["market"] for _, p in zapytania] == ["1x2", "over_under_25", "btts"]
+    assert all(p["bookmaker_slug"] == "consensus" for _, p in zapytania)
+    assert all(u.startswith("https://sports.bzzoiro.com/api/v2/") for u, _ in siec["wywolania"])
+
+
+def test_kursy_ida_za_linkiem_next(siec):
+    nast = "https://sports.bzzoiro.com/api/v2/odds/?market=1x2&cursor=abc"
+    siec["odpowiedzi"] = [
+        _Resp(200, {"count": 1, "next": None, "results": [_pred()]}),
+        _strona([_kurs(7, "1x2", "HOME", 2.1)], nastepna=nast),
+        _strona([_kurs(7, "1x2", "DRAW", 3.4), _kurs(7, "1x2", "AWAY", 3.6)]),
+    ]
+
+    odds = BzzoiroClient("k").predykcje_tygodnia()[0]["odds"]
+
+    assert (odds["home"], odds["draw"], odds["away"]) == (2.1, 3.4, 3.6)
+    assert (nast, None) in siec["wywolania"]
+
+
+def test_brak_kursow_1x2_to_none(siec):
+    """Bez 1X2 nie ma kursów (jak w v1: brak odds_home → None)."""
+    siec["odpowiedzi"] = [_Resp(200, {"count": 1, "next": None, "results": [_pred()]}),
+                          _strona([_kurs(7, "btts", "yes", 1.8)])]
 
     assert BzzoiroClient("k").predykcje_tygodnia()[0]["odds"] is None
+
+
+def test_brak_predykcji_nie_pobiera_kursow(siec):
+    siec["odpowiedzi"] = [_Resp(200, {"results": []})]
+
+    BzzoiroClient("k").predykcje_tygodnia()
+
+    assert len(siec["wywolania"]) == 1
 
 
 def test_pusta_odpowiedz_to_pusta_lista(siec):
@@ -415,7 +498,7 @@ def test_filtr_ligi_trafia_do_zapytania(siec):
 
     BzzoiroClient("k").predykcje_tygodnia(liga_kod="PL")
 
-    assert siec["wywolania"][0][1]["league"] == 1
+    assert siec["wywolania"][0][1]["league_id"] == 1
 
 
 def test_liga_bez_odpowiednika_nie_filtruje(siec):
@@ -424,7 +507,7 @@ def test_liga_bez_odpowiednika_nie_filtruje(siec):
 
     BzzoiroClient("k").predykcje_tygodnia(liga_kod="EKS")
 
-    assert "league" not in siec["wywolania"][0][1]
+    assert "league_id" not in siec["wywolania"][0][1]
 
 
 def test_nieznany_kod_ligi_nie_filtruje(siec):
@@ -432,7 +515,7 @@ def test_nieznany_kod_ligi_nie_filtruje(siec):
 
     BzzoiroClient("k").predykcje_tygodnia(liga_kod="XYZ")
 
-    assert "league" not in siec["wywolania"][0][1]
+    assert "league_id" not in siec["wywolania"][0][1]
 
 
 def test_zakres_dat_zawsze_podany(siec):
@@ -451,11 +534,15 @@ def _klient_ze_stronami(monkeypatch, total: int, count: int | None = None):
     wywolania: list[dict] = []
 
     def fake_get(self, path, params=None):
+        if path != "/predictions/":
+            return {"results": []}
         wywolania.append(dict(params))
         lim, off = params["limit"], params.get("offset", 0)
         ids = range(off, min(off + lim, total))
-        return {"count": total if count is None else count,
-                "next": None,
+        n = total if count is None else count
+        return {"count": n,
+                # jak v2: link `next` tylko gdy zostaly kolejne rekordy
+                "next": "https://x/?offset=1" if off + len(ids) < n else None,
                 "results": [_pred(event={"id": i}) for i in ids]}
 
     monkeypatch.setattr(BzzoiroClient, "_get", fake_get)
@@ -493,6 +580,8 @@ def test_paginacja_brak_odpowiedzi_w_srodku_ostrzega(monkeypatch, caplog):
     stan = {"n": 0}
 
     def fake_get(self, path, params=None):
+        if path != "/predictions/":
+            return {"results": []}
         stan["n"] += 1
         if stan["n"] == 2:
             return None
@@ -512,6 +601,8 @@ def _klient_tnacy_limit(monkeypatch, total: int, cap: int, count: int | None = N
     wywolania: list[dict] = []
 
     def fake_get(self, path, params=None):
+        if path != "/predictions/":
+            return {"results": []}
         wywolania.append(dict(params))
         off = params.get("offset", 0)
         ids = range(off, min(off + cap, total))
@@ -547,6 +638,8 @@ def test_paginacja_brak_odpowiedzi_podaje_liczby(monkeypatch, caplog):
     stan = {"n": 0}
 
     def fake_get(self, path, params=None):
+        if path != "/predictions/":
+            return {"results": []}
         stan["n"] += 1
         if stan["n"] == 2:
             return None

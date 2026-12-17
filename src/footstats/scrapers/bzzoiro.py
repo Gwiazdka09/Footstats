@@ -16,6 +16,18 @@ logger = logging.getLogger(__name__)
 _BZZ_LIMIT_STRONY = 200
 _BZZ_MAX_STRON = 20
 
+# API v1 wycofane 04.12.2026 (HTTP 410) — od tego dnia potok nie dostawal ani
+# jednego meczu przy exit 0. v2 trzyma prawdopodobienstwa pod `markets.*`,
+# a kursy NIE sa juz czescia obiektu meczu: bierzemy je hurtem z /odds/
+# (konsensus), jedna paginacja na rynek zamiast zapytania na kazdy mecz.
+# Rynek v2 -> {outcome: klucz w naszym slowniku `odds`}.
+_BZZ_RYNKI_KURSOW = {
+    "1x2":           {"HOME": "home", "DRAW": "draw", "AWAY": "away"},
+    "over_under_25": {"over": "over_2_5", "under": "under_2_5"},
+    "btts":          {"yes": "btts"},
+}
+_BZZ_MAX_STRON_KURSOW = 40   # ~2800 wierszy 1X2 na 17.12.2026 = 14 stron
+
 # ================================================================
 #  MODUL 4c – BZZOIRO (sports.bzzoiro.com) v2.7
 #  DARMOWY bez limitu: ML predictions CatBoost + kursy bukmacherskie
@@ -28,7 +40,7 @@ class BzzoiroClient:
     Uzywa do cross-walidacji i wzbogacenia predykcji FootStats.
     Header: Authorization: Token KEY
     """
-    BASE = "https://sports.bzzoiro.com/api"
+    BASE = "https://sports.bzzoiro.com/api/v2"
 
     # Mapowanie kodow lig Bzzoiro do ID
     _LIGA_IDS = {
@@ -50,7 +62,8 @@ class BzzoiroClient:
                                  headers=self.headers, timeout=15)
                 if r.status_code == 200:
                     self._valid = True
-                    n = len(r.json().get("results", []))
+                    dane = r.json()
+                    n = dane.get("count") or len(dane.get("results", []))
                     return True, f"OK – {n} lig dostepnych"
                 elif r.status_code == 401:
                     self._valid = False
@@ -68,15 +81,16 @@ class BzzoiroClient:
         self._valid = False
         return False, last_err
 
-    def _get(self, path: str, params: dict = None) -> dict | None:
+    def _get(self, path: str, params: dict | None = None) -> dict | None:
+        """GET na sciezke API albo na pelny URL (link `next` z paginacji v2)."""
         cache_key = f"bz:{path}:{params}"
+        url = path if path.startswith("https://") else f"{self.BASE}{path}"
         cached = _cache_get(cache_key)
         if cached is not None:
             return cached
         for attempt in range(3):
             try:
-                r = requests.get(f"{self.BASE}{path}",
-                                 headers=self.headers, params=params, timeout=15)
+                r = requests.get(url, headers=self.headers, params=params, timeout=15)
                 if r.status_code == 200:
                     data = r.json()
                     _cache_set(cache_key, data)
@@ -128,7 +142,9 @@ class BzzoiroClient:
                 count = dane["count"]
             # Offset rośnie o FAKTYCZNIE otrzymane rekordy — serwer może przyciąć limit.
             offset += len(strona)
-            if not strona or (count is not None and offset >= count):
+            # v2 podaje `next`; jawne None = ostatnia strona.
+            if not strona or (count is not None and offset >= count) \
+                    or ("next" in dane and not dane["next"]):
                 break
         else:
             logger.warning("Bzzoiro paginacja: osiagnieto limit %s stron, wynik moze byc niepelny",
@@ -151,56 +167,24 @@ class BzzoiroClient:
         if liga_kod:
             liga_id = self._LIGA_IDS.get(liga_kod)
         if liga_id:
-            params["league"] = liga_id
+            params["league_id"] = liga_id
 
         preds = self._pobierz_strony_predykcji(params)
+        kursy = self._kursy_konsensusu(
+            {(p.get("event") or {}).get("id") for p in preds}) if preds else {}
 
         wynik = []
         for pred in preds:
             ev = pred.get("event") or {}
-
-            # Liga
-            liga_obj = ev.get("league", {})
-            liga_str = liga_obj.get("name", "?") if isinstance(liga_obj, dict) else str(liga_obj)
+            liga_str = ev.get("league_name") or "?"
 
             # Data/godzina z event_date ISO
             ev_date = str(ev.get("event_date", ""))
             data    = ev_date[:10]
             godzina = ev_date[11:16]
 
-            # pred_ml w formacie zgodnym z _bzz_parse_prob (Format E: prob_*)
-            pred_ml = None
-            if pred.get("prob_home_win") is not None:
-                # Most likely score: "0-1" → {"home": 0, "away": 1}
-                mls_raw = str(pred.get("most_likely_score") or "1-1")
-                try:
-                    mg, ma = mls_raw.split("-", 1)
-                    mls = {"home": int(mg), "away": int(ma)}
-                except (ValueError, AttributeError):
-                    mls = {"home": 1, "away": 0}
-
-                pred_ml = {
-                    "prob_home_win": pred["prob_home_win"],
-                    "prob_draw":     pred.get("prob_draw", 0),
-                    "prob_away_win": pred.get("prob_away_win", 0),
-                    "prob_over_25":  pred.get("prob_over_25", 0),
-                    "prob_btts_yes": pred.get("prob_btts_yes", 0),
-                    "most_likely_score": mls,
-                    "expected_home_goals": pred.get("expected_home_goals"),
-                    "expected_away_goals": pred.get("expected_away_goals"),
-                }
-
-            # Kursy z event
-            odds = None
-            if ev.get("odds_home") is not None:
-                odds = {
-                    "home":      ev.get("odds_home"),
-                    "draw":      ev.get("odds_draw"),
-                    "away":      ev.get("odds_away"),
-                    "over_2_5":  ev.get("odds_over_25"),
-                    "under_2_5": ev.get("odds_under_25"),
-                    "btts":      ev.get("odds_btts_yes"),
-                }
+            pred_ml = _pred_ml_z_v2(pred.get("markets") or {})
+            odds = kursy.get(ev.get("id"))
 
             wynik.append({
                 "id":      ev.get("id"),
@@ -221,6 +205,40 @@ class BzzoiroClient:
                 "pred_ml": pred_ml,
                 "odds":    odds,
             })
+        return wynik
+
+    def _kursy_konsensusu(self, event_ids: set) -> dict:
+        """Kursy konsensusu z /odds/ dla podanych meczow: {event_id: odds}.
+
+        Mecz bez pelnego 1X2 nie dostaje kursow (jak w v1: brak odds_home -> None).
+        """
+        zebrane: dict = {}
+        for rynek, mapa in _BZZ_RYNKI_KURSOW.items():
+            sciezka: str | None = "/odds/"
+            params: dict | None = {"bookmaker_slug": "consensus", "market": rynek,
+                                   "is_live": "false", "limit": _BZZ_LIMIT_STRONY}
+            for _ in range(_BZZ_MAX_STRON_KURSOW):
+                dane = self._get(sciezka, params=params)
+                if dane is None:
+                    logger.warning("Bzzoiro kursy %s: brak odpowiedzi, dane niepelne", rynek)
+                    break
+                for w in dane.get("results") or []:
+                    klucz = mapa.get(w.get("outcome"))
+                    if klucz and w.get("event_id") in event_ids:
+                        zebrane.setdefault(w["event_id"], {})[klucz] = w.get("decimal_odds")
+                # `next` to pelny URL z kursorem — idziemy za nim dokladnie.
+                sciezka, params = dane.get("next"), None
+                if not sciezka:
+                    break
+            else:
+                logger.warning("Bzzoiro kursy %s: limit %s stron, dane moga byc niepelne",
+                               rynek, _BZZ_MAX_STRON_KURSOW)
+
+        wynik = {}
+        for eid, k in zebrane.items():
+            if all(k.get(x) is not None for x in ("home", "draw", "away")):
+                wynik[eid] = {x: k.get(x) for x in
+                              ("home", "draw", "away", "over_2_5", "under_2_5", "btts")}
         return wynik
 
     @staticmethod
@@ -271,6 +289,38 @@ class BzzoiroClient:
             }
         except (KeyError, ValueError, TypeError, AttributeError):
             return {"zgodnosc": None, "opis": "Bzzoiro: blad parsowania ML"}
+
+
+def _pred_ml_z_v2(markets: dict) -> dict | None:
+    """`markets` z /api/v2/predictions/ -> pred_ml w formacie E (prob_*).
+
+    Wynik w formacie, ktory reszta kodu zna od v1, wiec konsumenci sie nie zmieniaja.
+    Prawdopodobienstwa v2 sa w procentach 0-100 (tak jak w v1).
+    """
+    mr = markets.get("match_result") or {}
+    if mr.get("prob_home") is None:
+        return None
+
+    # Most likely score: "0-1" -> {"home": 0, "away": 1}
+    mls_raw = str((markets.get("score") or {}).get("most_likely") or "1-1")
+    try:
+        mg, ma = mls_raw.split("-", 1)
+        mls = {"home": int(mg), "away": int(ma)}
+    except (ValueError, AttributeError):
+        mls = {"home": 1, "away": 0}
+
+    xg = markets.get("expected_goals") or {}
+    return {
+        "prob_home_win": mr["prob_home"],
+        "prob_draw":     mr.get("prob_draw", 0),
+        "prob_away_win": mr.get("prob_away", 0),
+        # Brak rynku = None, nie 0% (parser odroznia brak od zera).
+        "prob_over_25":  (markets.get("over_under") or {}).get("prob_over_25"),
+        "prob_btts_yes": (markets.get("btts") or {}).get("prob_yes"),
+        "most_likely_score": mls,
+        "expected_home_goals": xg.get("home"),
+        "expected_away_goals": xg.get("away"),
+    }
 
 
 def _bzz_parse_prob(pred_ml: dict) -> tuple:
