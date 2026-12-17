@@ -51,6 +51,8 @@ class TestPobierzKandydatowHealthCheck:
         assert wyniki == []
         mock_pewniaczki.assert_not_called()
         mock_alert.assert_called_once()
+        # Przyczyna z waliduj() idzie do alertu — sam "0 wydarzeń" nic nie mówi.
+        assert mock_alert.call_args.kwargs.get("powod") == "Nieprawidlowy klucz (401)"
 
     def test_health_check_niewolany_gdy_dane_normalne(self, monkeypatch):
         """Bzzoiro OK + kandydaci > 0 → health-check NIE woła alertu."""

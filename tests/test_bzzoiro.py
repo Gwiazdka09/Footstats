@@ -264,6 +264,27 @@ def test_waliduj_zly_klucz_bez_ponawiania(siec):
     assert len(siec["wywolania"]) == 1
 
 
+def test_waliduj_wycofane_api_bez_ponawiania_z_powodem(siec):
+    """04.12: 410 Gone szło przez 3 próby, a alert mówił tylko "HTTP 410".
+    Powód od API ("v1 retired, use v2") ma trafić do opisu — z nim diagnoza
+    to minuta, bez niego 13 dni ciszy."""
+    siec["odpowiedzi"] = [_Resp(410, {"detail": "The v1 football API has been retired."})]
+
+    ok, opis = BzzoiroClient("k").waliduj()
+
+    assert ok is False
+    assert "410" in opis and "retired" in opis
+    assert len(siec["wywolania"]) == 1
+
+
+def test_waliduj_powod_api_przyciety(siec):
+    siec["odpowiedzi"] = [_Resp(403, {"detail": "x" * 1000})]
+
+    _, opis = BzzoiroClient("k").waliduj()
+
+    assert len(opis) < 300
+
+
 def test_waliduj_ponawia_przy_bledzie_serwera(siec):
     siec["odpowiedzi"] = [_Resp(500), _Resp(500), _Resp(200, {"results": []})]
 

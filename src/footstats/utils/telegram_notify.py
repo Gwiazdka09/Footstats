@@ -430,7 +430,8 @@ def send_stop_loss_alert(drawdown_pct: float, bankroll: float) -> bool:
     return _send(text)
 
 
-def check_and_alert_source_down(source_name: str, ok: bool, n_wyniki: int) -> bool:
+def check_and_alert_source_down(source_name: str, ok: bool, n_wyniki: int,
+                                powod: str = "") -> bool:
     """
     Health-check pobierania danych (dlug techniczny #2 — single-source guard).
 
@@ -447,9 +448,13 @@ def check_and_alert_source_down(source_name: str, ok: bool, n_wyniki: int) -> bo
         "Scraper %s: %s wydarzen (ok=%s) — mozliwe ciche zrodlo danych",
         source_name, n_wyniki, ok,
     )
+    # Przyczyna (np. "HTTP 410: The v1 football API has been retired") — bez niej
+    # alert z 04.12 szedl 13 dni i nikt nie wiedzial, ze trzeba migrowac na v2.
+    przyczyna = f"\nPrzyczyna: {html.escape(powod)}" if powod else ""
     send_alert(
         f"Scraper {source_name}: 0 wydarzeń / niedostępny",
-        f"{source_name}: pobrano {n_wyniki} wydarzeń (ok={ok}) — pipeline może działać na pustych danych.",
+        f"{source_name}: pobrano {n_wyniki} wydarzeń (ok={ok}) — pipeline może działać "
+        f"na pustych danych.{przyczyna}",
     )
     return True
 
