@@ -22,6 +22,12 @@ zamiast operatora jsonb `?` i `= ANY(?)` zamiast `LIKE`.
 """
 from __future__ import annotations
 
+import os
+
+# Ta sama nazwa co `core.daily_phases.FLAGA_TEAM_NEWS` (pilnuje test). Nie importujemy
+# stamtąd, bo daily_phases ciągnie pół potoku do endpointu monitora.
+FLAGA_TEAM_NEWS = "FOOTSTATS_TEAM_NEWS"
+
 # Poisson: w 24h co najmniej 20 ocen, z czego mniej niż 20% z Poissona = zapaść.
 # Zmierzone przed naprawą nazw: 16-36% dziennie, po naprawie ~42% na parach
 # z sierpnia. 20% łapie powrót do "Poisson nie działa" (pyarrow, dataset),
@@ -93,7 +99,12 @@ def sprawdz_jakosc(conn) -> tuple[list[str], dict]:
         " FROM model_log WHERE created_at > NOW() - INTERVAL '72 hours'"
     ).fetchone()
     n72, team_news = _liczba(tn_wiersz, "n"), _liczba(tn_wiersz, "tn")
-    if n72 >= MIN_OCEN_TEAM_NEWS and team_news == 0:
+    # Wyłączony kanał to decyzja, nie awaria. 01.12.2026 FotMob postawił Cloudflare
+    # Turnstile (401/403) — flagę zgaszono, a alarm wyjący codziennie o tym samym
+    # zagłuszałby resztę. Flaga musi być spójna w API i obu jobach (docstring
+    # `_wzbogac_team_news`), więc API widzi tę samą wartość co potok.
+    team_news_wlaczony = os.getenv(FLAGA_TEAM_NEWS) == "1"
+    if team_news_wlaczony and n72 >= MIN_OCEN_TEAM_NEWS and team_news == 0:
         powody.append(
             f"team-news nie wzbogacił żadnej z {n72} ocen od 72h — sprawdź FotMob"
             " i flagę FOOTSTATS_TEAM_NEWS na jobach"
@@ -122,6 +133,7 @@ def sprawdz_jakosc(conn) -> tuple[list[str], dict]:
         "poisson_z_lambda": pois_lambda,
         "oceny_72h": n72,
         "team_news_72h": team_news,
+        "team_news_wlaczony": team_news_wlaczony,
         "clv_mapowalne": mapowalne,
         "clv_z_kursem": z_clv,
     }

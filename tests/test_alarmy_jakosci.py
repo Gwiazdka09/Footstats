@@ -85,14 +85,36 @@ def test_lambda_przy_malej_liczbie_poissona_milczy():
 
 # ── team-news ───────────────────────────────────────────────────────────────
 
-def test_team_news_martwy_trzy_dni_alarmuje():
+def test_team_news_martwy_trzy_dni_alarmuje(monkeypatch):
+    monkeypatch.setenv("FOOTSTATS_TEAM_NEWS", "1")
     powody, _ = aj.sprawdz_jakosc(_Conn(oceny_72h={"n": 120, "tn": 0}))
     assert any("team-news" in p for p in powody), powody
 
 
-def test_team_news_przy_malej_probie_milczy():
+def test_team_news_przy_malej_probie_milczy(monkeypatch):
+    monkeypatch.setenv("FOOTSTATS_TEAM_NEWS", "1")
     powody, _ = aj.sprawdz_jakosc(_Conn(oceny_72h={"n": 20, "tn": 0}))
     assert not any("team-news" in p for p in powody)
+
+
+@pytest.mark.parametrize("wartosc", [None, "0"])
+def test_team_news_wylaczony_flaga_milczy(monkeypatch, wartosc):
+    """Wyłączony kanał nie jest awarią: 01.12 FotMob postawił Turnstile i jedynym
+    uczciwym ruchem było zgasić flagę. Alarm, który wtedy wyje codziennie,
+    zagłusza te, które coś znaczą."""
+    if wartosc is None:
+        monkeypatch.delenv("FOOTSTATS_TEAM_NEWS", raising=False)
+    else:
+        monkeypatch.setenv("FOOTSTATS_TEAM_NEWS", wartosc)
+    powody, metryki = aj.sprawdz_jakosc(_Conn(oceny_72h={"n": 120, "tn": 0}))
+    assert not any("team-news" in p for p in powody)
+    assert metryki["team_news_wlaczony"] is False
+
+
+def test_flaga_team_news_ta_sama_co_w_potoku():
+    from footstats.core.daily_phases import FLAGA_TEAM_NEWS
+
+    assert aj.FLAGA_TEAM_NEWS == FLAGA_TEAM_NEWS
 
 
 # ── CLV ─────────────────────────────────────────────────────────────────────
