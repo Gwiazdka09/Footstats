@@ -8,7 +8,7 @@ from rich import box
 from footstats.utils.console import console
 from footstats.config import PEWNIACZEK_PROG, USE_DIXON_COLES, W_BAYESIAN
 from footstats.scrapers.bzzoiro import BzzoiroClient, _bzz_parse_prob
-from footstats.core.weekly_picks import _typy_pewne
+from footstats.core.weekly_picks import _typy_pewne, _wynik_txt
 # Cel proxowania w testach (mock.patch). Kalibracja per-wynik wyłączona po Cel B
 # (patrz komentarz przy budowie pewnosci), import zostaje jako stabilny patch-target.
 from footstats.core.probability_calibrator import calibrate_confidence  # noqa: F401
@@ -366,7 +366,9 @@ def szybkie_pewniaczki_2dni(
 
         # Oczekiwany wynik (most likely score ML). Źródło bez ML go nie ma → domyślny.
         ms = ((pred_ml or {}).get("most_likely_score") or {})
-        wg = int(ms.get("home", 1)); wa = int(ms.get("away", 0))
+        # G-9: brak wyniku = None (nie zmyślone 1:0); 0 goli zostaje 0.
+        wg = int(ms["home"]) if ms.get("home") is not None else None
+        wa = int(ms["away"]) if ms.get("away") is not None else None
 
         wyniki.append({
             "data":       d,
@@ -623,7 +625,7 @@ def wyswietl_szybkie_pewniaczki(
             console.print(
                 f"  [bold {kol}]{g} vs {a}[/bold {kol}]  "
                 f"[dim]{p['godzina']}  {p['liga']}[/dim]  "
-                f"[dim yellow]Typ: {p['wynik_g']}:{p['wynik_a']}[/dim yellow]"
+                f"[dim yellow]Typ: {_wynik_txt(p['wynik_g'], p['wynik_a'])}[/dim yellow]"
             )
             console.print(
                 f"  [dim]ML:  1={p['pw']:.0f}%  X={p['pr']:.0f}%  2={p['pp']:.0f}%  "

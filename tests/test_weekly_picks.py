@@ -174,9 +174,16 @@ def test_typowany_wynik_z_pola_goals(bzz):
     assert wynik["wynik_g"] == 3 and wynik["wynik_a"] == 0
 
 
-def test_brak_typowanego_wyniku_daje_domyslne(bzz):
+def test_brak_typowanego_wyniku_daje_none(bzz):
+    """G-9: brak wyniku to None, nie zmyślone 1:0."""
     wynik = _ml_do_predykcji({"x": 1})
-    assert wynik["wynik_g"] == 1 and wynik["wynik_a"] == 0
+    assert wynik["wynik_g"] is None and wynik["wynik_a"] is None
+
+
+def test_zero_goli_zostaje_zerem(bzz):
+    """G-9: `x or 1` zamieniało prawdziwe 0 gospodarza na 1."""
+    wynik = _ml_do_predykcji({"most_likely_score": {"home": 0, "away": 0}})
+    assert wynik["wynik_g"] == 0 and wynik["wynik_a"] == 0
 
 
 def test_kursy_przekazywane(bzz):

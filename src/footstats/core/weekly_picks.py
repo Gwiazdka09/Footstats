@@ -79,6 +79,13 @@ def _typy_pewne(pw: float, pr: float, pp: float,
 # _bzz_parse_prob imported from footstats.scrapers.bzzoiro (line 23)
 
 
+def _wynik_txt(g: int | str | None, a: int | str | None, brak: str = "–") -> str:
+    """Typowany wynik do wyswietlenia; None (brak wyniku, G-9) -> myslnik."""
+    if g is None or a is None:
+        return brak
+    return f"{g}:{a}"
+
+
 def _ml_do_predykcji(pred_ml: dict | None, odds: dict | None = None) -> dict | None:
     """
     Konwertuje predykcje ML z Bzzoiro do wspolnego formatu predykcji.
@@ -96,8 +103,9 @@ def _ml_do_predykcji(pred_ml: dict | None, odds: dict | None = None) -> dict | N
         # tygodnia licza na liczbach.
         bt, o25 = bt or 0.0, o25 or 0.0
         ms = pred_ml.get("most_likely_score") or pred_ml.get("goals") or {}
-        wg = int(ms.get("home", 1) or 1)
-        wa = int(ms.get("away", 0) or 0)
+        # G-9: 0 goli zostaje 0, brak wyniku zostaje None (bez `or 1`).
+        wg = int(ms["home"]) if ms.get("home") is not None else None
+        wa = int(ms["away"]) if ms.get("away") is not None else None
         return {
             "metoda":    "ML",
             "p_wygrana": pw, "p_remis": pr, "p_przegrana": pp,
@@ -425,10 +433,10 @@ def wyswietl_pewniaczki(pewniaczki: list, prog: float = PEWNIACZEK_PROG):
         lam  = ""
         if p["metoda"] == "POISSON" and pred.get("lambda_g") not in (None, "–"):
             lam = f"  λG={pred['lambda_g']} λA={pred['lambda_a']}"
-        wynik_g = pred.get("wynik_g","–"); wynik_a = pred.get("wynik_a","–")
+        wynik_txt = _wynik_txt(pred.get("wynik_g", "–"), pred.get("wynik_a", "–"))
         pewn    = pred.get("pewnosc","–")
         console.print(
-            f"  Typ. wynik: [bold yellow]{wynik_g}:{wynik_a}[/bold yellow]{lam}  "
+            f"  Typ. wynik: [bold yellow]{wynik_txt}[/bold yellow]{lam}  "
             f"Pewnosc: [bold]{pewn}%[/bold]"
         )
 
@@ -558,7 +566,7 @@ def eksportuj_pdf_pewniaczki(
             _pdf(f"{p['data']}\n{p['godzina'][:5]}"),
             _pdf(f"{p['gospodarz'][:12]}\nvs {p['goscie'][:12]}"),
             _pdf(p["liga"][:14]),
-            _pdf(f"{pred.get('wynik_g','?')}:{pred.get('wynik_a','?')}"),
+            _pdf(_wynik_txt(pred.get('wynik_g', '?'), pred.get('wynik_a', '?'), '?')),
             _pdf(best_typ[:24]),
             _pdf(f"{best_val:.1f}%"),
             _pdf("P" if p["metoda"]=="POISSON" else "M"),
@@ -600,7 +608,7 @@ def eksportuj_pdf_pewniaczki(
         if p["metoda"] == "POISSON" and pred.get("lambda_g") not in (None,"–"):
             lam = f"  λG={pred['lambda_g']} λA={pred['lambda_a']}"
         story.append(Paragraph(_pdf(
-            f"Typowany wynik: {pred.get('wynik_g','?')}:{pred.get('wynik_a','?')}{lam}  "
+            f"Typowany wynik: {_wynik_txt(pred.get('wynik_g', '?'), pred.get('wynik_a', '?'), '?')}{lam}  "
             f"|  Pewnosc modelu: {pred.get('pewnosc','–')}%"
         ), s_bod))
 
