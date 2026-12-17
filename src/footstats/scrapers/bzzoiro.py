@@ -68,6 +68,11 @@ class BzzoiroClient:
                 elif r.status_code == 401:
                     self._valid = False
                     return False, "Nieprawidlowy klucz Bzzoiro (401)"
+                elif 400 <= r.status_code < 500 and r.status_code != 429:
+                    # 4xx nie naprawi sie po retry. Powod od API idzie dalej do
+                    # alertu: 04.12 "410" bez "v1 retired, use v2" dalo 13 dni ciszy.
+                    self._valid = False
+                    return False, f"HTTP {r.status_code}: {_powod_api(r)}"
                 else:
                     last_err = f"HTTP {r.status_code}"
             except (requests.RequestException, ConnectionError) as e:
@@ -289,6 +294,17 @@ class BzzoiroClient:
             }
         except (KeyError, ValueError, TypeError, AttributeError):
             return {"zgodnosc": None, "opis": "Bzzoiro: blad parsowania ML"}
+
+
+def _powod_api(r) -> str:
+    """Pole `detail` z odpowiedzi bledu (przyciete); pusty napis gdy brak."""
+    try:
+        dane = r.json()
+    except ValueError:
+        logger.warning("Bzzoiro HTTP %s: odpowiedz bledu bez JSON", r.status_code)
+        return ""
+    detail = dane.get("detail") if isinstance(dane, dict) else None
+    return str(detail or "")[:200]
 
 
 def _pred_ml_z_v2(markets: dict) -> dict | None:

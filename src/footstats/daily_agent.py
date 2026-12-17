@@ -105,6 +105,7 @@ def _pobierz_kandydatow(dni: int = 2) -> tuple[list, dict]:
     ok, msg = c.waliduj()
     if not ok:
         console.print(f"[bold red]Bzzoiro: {msg}[/bold red]")
+        log.error("Bzzoiro niedostepne: %s", msg)
 
     wyniki = szybkie_pewniaczki_2dni(c, prog=AGENT_KANDYDAT_PROG, godziny=dni * 24) if ok else []
     console.print(f"[dim]Bzzoiro: {len(wyniki)} kandydatów w oknie {dni*24}h[/dim]")
@@ -112,7 +113,8 @@ def _pobierz_kandydatow(dni: int = 2) -> tuple[list, dict]:
     # Health-check zrodla (dlug techniczny #2): alert gdy 0 wydarzen / niedostepne.
     try:
         from footstats.utils.telegram_notify import check_and_alert_source_down
-        check_and_alert_source_down("Bzzoiro", ok=ok, n_wyniki=len(wyniki))
+        check_and_alert_source_down("Bzzoiro", ok=ok, n_wyniki=len(wyniki),
+                                    powod="" if ok else msg)
     except (ImportError, OSError, RuntimeError) as e:
         log.warning("Health-check Bzzoiro nie powiodl sie: %s", e)
 

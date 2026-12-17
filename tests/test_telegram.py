@@ -260,6 +260,19 @@ class TestSourceHealthCheck:
         mock_alert.assert_called_once()
 
     @pytest.mark.unit
+    def test_alert_podaje_przyczyne_ze_zrodla(self, monkeypatch):
+        """Powód (np. HTTP 410 z opisem API) w treści alertu, z escapem HTML."""
+        from footstats.utils import telegram_notify as tn
+        mock_alert = MagicMock(return_value=True)
+        monkeypatch.setattr(tn, "send_alert", mock_alert)
+
+        tn.check_and_alert_source_down("Bzzoiro", ok=False, n_wyniki=0,
+                                       powod="HTTP 410: use <v2>")
+
+        _, body = mock_alert.call_args[0]
+        assert "HTTP 410: use &lt;v2&gt;" in body
+
+    @pytest.mark.unit
     def test_brak_alertu_gdy_dane_normalne(self, monkeypatch):
         """ok=True i n_wyniki>0 → NIE woła send_alert."""
         from footstats.utils import telegram_notify as tn
