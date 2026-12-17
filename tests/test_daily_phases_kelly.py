@@ -154,7 +154,8 @@ def test_brak_historii_nie_drukuje_kalibracji(kalibracja, capsys):
 
 # ── _oblicz_roznica_modeli ──────────────────────────────────────────────────
 
-def _kandydat(pw=50.0, pr=25.0, pp=25.0, wynik_g=2, wynik_a=1, **kw) -> dict:
+def _kandydat(pw: float = 50.0, pr: float = 25.0, pp: float = 25.0,
+              wynik_g: int | None = 2, wynik_a: int | None = 1, **kw) -> dict:
     return {"pw": pw, "pr": pr, "pp": pp,
             "wynik_g": wynik_g, "wynik_a": wynik_a, "liga": "ENG-Premier League", **kw}
 
@@ -192,9 +193,10 @@ def test_zerowy_wynik_nie_daje_zerowej_lambdy():
 
 
 def test_none_w_typowanym_wyniku_nie_wywala():
+    # G-9: brak wyniku Bzzoiro = brak sygnału (nie zmyślone 1-1), bez wyjątku.
     wyniki = [_kandydat(wynik_g=None, wynik_a=None)]
     dp._oblicz_roznica_modeli(wyniki)
-    assert "roznica_modeli" in wyniki[0]
+    assert "roznica_modeli" not in wyniki[0]
 
 
 def test_pusta_lista_nie_wywala():

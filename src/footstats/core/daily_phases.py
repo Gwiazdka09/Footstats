@@ -631,17 +631,21 @@ def _oblicz_roznica_modeli(wyniki: list) -> None:
                     " na wszystkich kandydatach, selekcja traci ten sygnal", e)
         return
 
+    pominiete_bez_wyniku = 0
     for k in wyniki:
         pw = k.get("pw", 0) / 100.0
         pr = k.get("pr", 0) / 100.0
         pp = k.get("pp", 0) / 100.0
         if pw + pr + pp < 0.01:
             continue  # brak danych ML Bzzoiro
+        if k.get("wynik_g") is None or k.get("wynik_a") is None:
+            pominiete_bez_wyniku += 1  # G-9: brak wyniku = brak sygnału
+            continue
 
         p_bzzoiro = {"win": pw, "draw": pr, "loss": pp}
 
-        lh = max(float(k.get("wynik_g", 1) or 1), 0.3)
-        la = max(float(k.get("wynik_a", 1) or 1), 0.3)
+        lh = max(float(k["wynik_g"]), 0.3)
+        la = max(float(k["wynik_a"]), 0.3)
 
         p_win = p_draw = p_loss = 0.0
         for i in range(8):
@@ -658,6 +662,10 @@ def _oblicz_roznica_modeli(wyniki: list) -> None:
         liga = k.get("liga") or None
         p_ens = ensemble_probs(p_poisson, p_bzzoiro, liga=liga)
         k["roznica_modeli"] = round(get_roznica(p_ens, p_poisson, p_bzzoiro), 3)
+
+    if pominiete_bez_wyniku:
+        log.info("roznica_modeli: pominieto %d meczow — brak wyniku Bzzoiro"
+                 " (brak wyniku, nie zmyslony 1-1)", pominiete_bez_wyniku)
 
 
 # ── Faza final: enrichment składów/sędziego ──────────────────────────────────

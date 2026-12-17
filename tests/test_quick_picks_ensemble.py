@@ -195,8 +195,8 @@ def test_bez_pred_ml_poisson_liczy_sam():
     assert r["pp"] == pytest.approx(20.0, abs=0.1)
     # Schemat dla warstwy AI musi być kompletny (Cel B bug 1).
     assert r["pred"]["p_wygrana"] == pytest.approx(50.0, abs=0.1)
-    # Brak most_likely_score w źródle bez ML → domyślny wynik, nie crash.
-    assert isinstance(r["wynik_g"], int) and isinstance(r["wynik_a"], int)
+    # Brak most_likely_score w źródle bez ML → None (G-9), nie crash i nie zmyślone 1:0.
+    assert r["wynik_g"] is None and r["wynik_a"] is None
 
 
 def test_bez_pred_ml_gdy_poisson_zwraca_none_pomija():

@@ -301,13 +301,15 @@ def _pred_ml_z_v2(markets: dict) -> dict | None:
     if mr.get("prob_home") is None:
         return None
 
-    # Most likely score: "0-1" -> {"home": 0, "away": 1}
-    mls_raw = str((markets.get("score") or {}).get("most_likely") or "1-1")
+    # Most likely score: "0-1" -> {"home": 0, "away": 1}.
+    # G-9: brak/zepsuty wynik = None (nie zmyslone 1-1/1-0 — zatruwalo roznica_modeli).
+    mls_raw = str((markets.get("score") or {}).get("most_likely") or "")
+    mls: dict | None
     try:
         mg, ma = mls_raw.split("-", 1)
         mls = {"home": int(mg), "away": int(ma)}
     except (ValueError, AttributeError):
-        mls = {"home": 1, "away": 0}
+        mls = None
 
     xg = markets.get("expected_goals") or {}
     return {

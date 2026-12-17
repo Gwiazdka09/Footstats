@@ -401,24 +401,23 @@ def test_najbardziej_prawdopodobny_wynik_rozbity_na_gole(siec):
 
 
 @pytest.mark.parametrize("zepsuty", ["bez-myslnika", "a-b"])
-def test_zepsuty_wynik_ma_bezpieczna_wartosc(siec, zepsuty):
-    """Śmieć w tym polu nie może wywrócić całego pobierania tygodnia."""
+def test_zepsuty_wynik_to_none(siec, zepsuty):
+    """Śmieć w tym polu nie wywraca pobierania tygodnia i NIE jest zmyślany (G-9)."""
     siec["odpowiedzi"] = [_Resp(200, {"results": [_pred(most_likely_score=zepsuty)]})]
 
     mls = BzzoiroClient("k").predykcje_tygodnia()[0]["pred_ml"]["most_likely_score"]
 
-    assert mls == {"home": 1, "away": 0}
+    assert mls is None
 
 
 @pytest.mark.parametrize("puste", [None, ""])
-def test_brak_wyniku_daje_remis_a_nie_wygrana(siec, puste):
-    """Puste pole idzie przez `or "1-1"`, więc daje REMIS — inna ścieżka niż
-    śmieć nie do sparsowania. Domyślny wynik nie może faworyzować gospodarza."""
+def test_brak_wyniku_to_none_a_nie_zmyslony_remis(siec, puste):
+    """G-9: brak wyniku = None, nie zmyślone 1-1 (zatruwało roznica_modeli)."""
     siec["odpowiedzi"] = [_Resp(200, {"results": [_pred(most_likely_score=puste)]})]
 
     mls = BzzoiroClient("k").predykcje_tygodnia()[0]["pred_ml"]["most_likely_score"]
 
-    assert mls == {"home": 1, "away": 1}
+    assert mls is None
 
 
 def test_brak_prawdopodobienstw_to_brak_pred_ml(siec):
