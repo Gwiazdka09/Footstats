@@ -11,6 +11,11 @@ i zmiana kształtu JSON-a lądują na ERROR, a nie w ciszy: to jedyny moment,
 w którym możemy się o tym dowiedzieć, zanim ścieżka B po cichu przestanie
 liczyć cokolwiek.
 
+STAN 17.12.2026: MARTWE. Od 01.12 `/api/data/*` odpowiada 401 z GCP i 403
+`{"code":"TURNSTILE_SILENT"}` lokalnie — Cloudflare Turnstile, czyli ochrona
+antybotowa. Jej NIE obchodzimy. Flaga `FOOTSTATS_TEAM_NEWS` zgaszona w API i obu
+jobach; ESPN przed meczem nie ma ani absencji, ani składów (sprawdzone 17.12).
+
 Stara ścieżka `/api/matches?date=` zwraca 404. Działa `/api/data/matches?date=`.
 
 KOSZT. Lista dnia to jeden request, ale szczegóły są per mecz, a FotMob pokrywa
