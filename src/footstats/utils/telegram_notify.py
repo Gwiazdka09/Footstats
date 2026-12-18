@@ -272,7 +272,7 @@ def send_message_to_user(user_id: int, text: str) -> bool:
     # bez słowa, więc nieudane powiadomienie wyglądało tak samo jak użytkownik bez
     # podpiętego Telegrama — a błąd w NASZYM kodzie (literówka, zły typ) znikał
     # razem z nim. Powiadomienie nadal nie może wywalić potoku, ale ma zostawić ślad.
-    except (OSError, RuntimeError, KeyError, TypeError, ValueError) as e:
+    except (*_AWARIE_BAZY, KeyError, TypeError, ValueError) as e:
         log.warning("Telegram: nie udało się pobrać chat_id użytkownika %s: %s",
                     user_id, e)
         return False
@@ -365,9 +365,9 @@ def send_wynik_update(match_id: int, mecz: str, ai_tip: str,
     )
     msg = (
         f"<b>FootStats – wynik meczu</b>\n"
-        f"{mecz}\n"
-        f"Typ AI: <b>{ai_tip}</b>\n"
-        f"Wynik: {actual_result} → {status}"
+        f"{html.escape(str(mecz))}\n"
+        f"Typ AI: <b>{html.escape(str(ai_tip))}</b>\n"
+        f"Wynik: {html.escape(str(actual_result))} → {status}"
     )
     return _send(msg)
 
@@ -414,7 +414,9 @@ def send_message(text: str) -> bool:
 
 def send_alert(title: str, body: str) -> bool:
     """Wysyła alert operacyjny (agent down, accuracy drop, itp.)."""
-    text = f"⚠️ <b>ALERT: {title}</b>\n{body}"
+    # body moze zawierac celowy HTML od wolajacego (ten escapuje swoje dane sam);
+    # tytul to zawsze czysty tekst (G-utils-9, Gemini 18.12).
+    text = f"⚠️ <b>ALERT: {html.escape(title)}</b>\n{body}"
     return _send(text)
 
 
@@ -453,7 +455,7 @@ def check_and_alert_source_down(source_name: str, ok: bool, n_wyniki: int,
     przyczyna = f"\nPrzyczyna: {html.escape(powod)}" if powod else ""
     send_alert(
         f"Scraper {source_name}: 0 wydarzeń / niedostępny",
-        f"{source_name}: pobrano {n_wyniki} wydarzeń (ok={ok}) — pipeline może działać "
+        f"{html.escape(source_name)}: pobrano {n_wyniki} wydarzeń (ok={ok}) — pipeline może działać "
         f"na pustych danych.{przyczyna}",
     )
     return True
@@ -473,7 +475,7 @@ def check_and_alert_agent_down() -> bool:
             age = "brak danych" if last is None else f"{int((datetime.now()-last).total_seconds()/3600)}h temu"
             send_alert("Agent DOWN", f"Ostatnia predykcja: {age}. Sprawdź logi!")
             return True
-    except (OSError, ValueError, RuntimeError) as e:
+    except (*_AWARIE_BAZY, ValueError) as e:
         # `return False` znaczy „nie wysłano alertu", czyli w praktyce „jest dobrze".
         # Bez tego logu awaria SAMEGO CZUJNIKA wyglądała identycznie jak zdrowy stan
         # i nie zostawiała ani jednej linijki. Alertu tu nie wysyłamy świadomie:
@@ -498,10 +500,10 @@ def check_and_alert_accuracy(threshold_pct: float = 35.0, window: int = 20) -> b
             if acc < threshold_pct:
                 send_alert(
                     "Accuracy DROP",
-                    f"Rolling {window}: {acc:.1f}% < {threshold_pct}% progu. Sprawdź kalibrację!",
+                    f"Rolling {window}: {acc:.1f}% &lt; {threshold_pct}% progu. Sprawdź kalibrację!",
                 )
                 return True
-    except (OSError, ValueError, RuntimeError) as e:
+    except (*_AWARIE_BAZY, ValueError) as e:
         # Jak wyżej: cisza tutaj znaczyłaby „trafność w normie", choć nikt jej nie policzył.
         log.warning("Sprawdzenie trafności nie doszło do skutku: %s", e)
     return False

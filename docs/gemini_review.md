@@ -646,3 +646,113 @@ Wszystkie punkty poza G-model-4 to **zmiany modelu** → wymagają decyzji użyt
 - G-model2-10 martwy arbitraż BetExplorer — NAPRAWIONE (usunięty) — PR #137
 - Audyt analityka (D1/D3/D5): zmyślone domyślne prawdopodobieństwa w kreatorze, AF Ekstraklasa 50/50/50, Bzzoiro brak→0 — NAPRAWIONE — PR #138
 - Uwagi Gemini do procedury (holdout 2024 dobór / 2025+ test, bootstrap po tygodniach, NLL per rynek) — PRZYJĘTE
+
+
+## utils (2026-12-18)
+
+### G-utils-1 · `Atletico Madrid` i `TPS Turku` omijają aliasy i strażnika derbów — `team_similarity("Atletico Madrid", "Real Madrid") == 0.80`
+- Status: CZĘŚCIOWO — Atletico ODRZUCONE (`team_similarity('Atletico Madrid','Real Madrid')==0.0`, alias trafia przez 'ath madrid'); TPS Turku POTWIERDZONE → NAPRAWIONE (fallback aliasu pełnej nazwy) — PR #148
+- Miejsce: normalize.py:425-433 (oraz normalize.py:34,213,250,307)
+- Kod: `tokens = _remove_prefixes_suffixes(tokens); result = " ".join(tokens); if result in mappings: result = mappings[result]`
+- Problem: `_remove_prefixes_suffixes` uruchamia się PRZED lookupem `_load_mappings()` i usuwa `"atletico"` oraz `"tps"` (oba są w `_PREFIXES`, a strażnik `_PREFIKSY_TOZSAMOSCI` chroni je tylko przy `len(tokens) == 1`). W efekcie `normalize_team_name("Atletico Madrid")` daje `"madrid"` — klucz `"atletico madrid": "atletico"` w `_DEFAULT_MAPPINGS` (linia 307) i para `{"atletico madrid", "real madrid"}` w `_RYWALE_TEGO_SAMEGO_MIASTA` (linia 213) są martwe. Następnie w `team_similarity("Atletico Madrid", "Real Madrid")` porównywane są `"madrid"` i `"real madrid"`, co przez regułę token-prefix (linie 568-571) zwraca `0.80` (≥ progów rozliczeń 0.60, 0.70 i `PROG_DOPASOWANIA_MECZU = 0.80`) — wynik Realu może rozliczyć kupon na Atletico. Analogicznie `"TPS Turku"` redukuje się do `"turku"` i omija alias `"tps turku": "turun palloseura"` (linia 250), psując dopasowanie do `"Turku PS"`.
+- Pewność: wysoka
+
+### G-utils-2 · Generyczne `OVER`/`UNDER` błędnie rozlicza obce rynki jako total goli i wyciąga zły próg liczbowy
+- Status: POTWIERDZONE → NAPRAWIONE (zakotwiczony `_RE_TOTAL_GOLI`, fail-closed) — PR #148
+- Miejsce: betting.py:359-364
+- Kod: `if ("OVER" in tip or "UNDER" in tip) and _PREFIKS_NIE_TOTAL.match(tip_bez_nawiasu): return None` / `if "OVER" in tip or "UNDER" in tip: ... val_match = re.search(f"({_LICZBA})", tip_bez_nawiasu)`
+- Problem: `_PREFIKS_NIE_TOTAL` (linie 159-162) sprawdza wyłącznie początek napisu. Każdy nierozpoznany rynek z nazwą po progu (np. `"OVER 8.5 CORNERS"`, `"UNDER 4.5 KARTKI"`, `"OVER 3.5 CARDS"`) albo z nazwą drużyny (`"ARSENAL OVER 1.5"`) omija strażnika i zostaje błędnie rozliczony jako total goli meczu (zwraca `1`/`0` zamiast `None`). Dodatkowo dla zapisu bez separatora typu `"1X OVER 1.5"` lub `"X2 UNDER 3.5"` `1X` nie pasuje do `^1\b`, a `re.search(_LICZBA, ...)` wyciąga PIERWSZĄ cyfrę z napisu (`"1"` z `"1X"`, `"2"` z `"X2"`) jako próg goli, jednocześnie ignorując człon `1X`/`X2`.
+- Pewność: wysoka
+
+### G-utils-3 · Reguła `opisowy` przechwytuje handicap z sufiksem `(Szansa: ...)` i nieobsługiwane rynki z nawiasem jako czyste 1X2
+- Status: POTWIERDZONE (handicap z `(Szansa:)` liczony jako 1X2) → NAPRAWIONE — PR #148
+- Miejsce: betting.py:395,448-450
+- Kod: `hcp = re.match(r"^(1|2)\s*\(\s*([+-]?\d+(?:[.,]\d+)?)\s*\)$", tip)` / `opisowy = re.match(r"^([1X2])\s*\(.*\)$", tip); if opisowy: return 1 if match_result == opisowy.group(1) else 0`
+- Problem: `hcp` (linia 395) dopasowuje surowy `tip`, a nie `tip_bez_nawiasu`. Gdy bet_builder doklei sufiks pewności — np. `"1 (-1.5) (Szansa: 65%)"` — `hcp` nie pasuje, a na końcu funkcji zachłanne `.*` w `opisowy` dopasowuje cały ciąg `(-1.5) (Szansa: 65%)` i rozlicza handicap jako czyste `"1"` (przy wyniku `1-0` daje wygraną `1` zamiast przegranej `0`). Tak samo dowolny nierozpoznany kwalifikator w nawiasie (`"1 (DNB)"`, `"1 (do zera)"`, `"1 (awans)"`) dostaje fałszywy werdykt 1X2 zamiast `None`.
+- Pewność: wysoka
+
+### G-utils-4 · Obsługa półpauzy `–` w wyniku FT (`"2–1"`) jest martwym kodem i cicho zwraca `None`
+- Status: POTWIERDZONE → NAPRAWIONE — PR #148
+- Miejsce: betting.py:248-251
+- Kod: `if "-" in res and res not in ("1", "X", "2"):` / `parts = res_clean.replace("–", "-").split("-")`
+- Problem: Linia 251 zamienia półpauzę `"–"` (U+2013) na dywiz `"-"`, ale wejście do bloku jest zablokowane przez `if "-" in res` w linii 248. Wynik w formacie `"2–1"` pomija cały blok parsowania, nie loguje nawet ostrzeżenia z linii 259 i cicho zwraca `None` w linii 277.
+- Pewność: wysoka
+
+### G-utils-5 · `_af_cache_set` odrzuca świeże dane tej samej liczebności (`n_nowe <= n_star`) i nie odświeża `ts`
+- Status: POTWIERDZONE (nieaktywne: APISPORTS_ENABLED=0) → NAPRAWIONE — PR #148
+- Miejsce: cache.py:222-231
+- Kod: `if stare_dane is not None and klucz in cache:` / `n_nowe = len(dane.get("response", dane)) ...; n_star = len(stare_dane.get("response", stare_dane)) ...` / `if n_nowe <= n_star: ... return`
+- Problem: Dla endpointów o stałej liczbie elementów (np. tabela 20 drużyn albo lista 380 meczów sezonu) po wygaśnięciu 24h TTL świeża odpowiedź z nowymi punktami lub wynikami (`NS` → `FT`) ma `n_nowe == n_star`. Warunek `n_nowe <= n_star` odrzuca nowe dane i nie aktualizuje znacznika czasu `ts`. Skutek podwójny: w cache zostają przestarzałe dane, a ponieważ `ts` pozostaje wygasły (>24h), każde kolejne `_af_cache_get` znowu pudłuje i wysyła kolejne płatne zapytanie do API-Football (odwrotność deklarowanej oszczędności budżetu). Dodatkowo gdy `dane == {"response": None}`, `len(None)` rzuca nieprzechwycony `TypeError`.
+- Pewność: wysoka
+
+### G-utils-6 · `raport_diagnostyczny()` nigdy nie zlicza błędów `ERROR`/`CRITICAL` z `footstats.log`
+- Status: POTWIERDZONE → NAPRAWIONE — PR #148
+- Miejsce: logging.py:78,478
+- Kod: `fmt="%(asctime)s [%(levelname)-8s] %(name)s: %(message)s",` / `bledy = [l for l in linie if " ERROR " in l or " CRITICAL " in l]`
+- Problem: `Formatter` zapisuje poziomy w nawiasach kwadratowych jako `[ERROR   ]` i `[CRITICAL]` (bez spacji przed nazwą poziomu, a w `[CRITICAL]` również bez spacji po niej). Warunek `" ERROR " in l or " CRITICAL " in l` nigdy nie pasuje do logów wygenerowanych przez `inicjalizuj()`, więc `raport_diagnostyczny()` zawsze raportuje `bledy_total: 0` i pustą listę `ostatnie_bledy` nawet przy krytycznych awariach.
+- Pewność: wysoka
+
+### G-utils-7 · `bezpieczny_budget_use` zwiększa i zapisuje licznik zapytań PRZED blokadą `BladBudzetu`
+- Status: POTWIERDZONE (nieaktywne: AF wyłączone) → NAPRAWIONE — PR #148
+- Miejsce: logging.py:322-338
+- Kod: `budzet["uzyto"] = budzet.get("uzyto", 0) + 1; ... BezpiecznyCache.zapisz_json(budget_file, budzet)` / `pozostalo = budget_daily - budzet["uzyto"]; if pozostalo < block_threshold: ... raise BladBudzetu(...)`
+- Problem: Gdy budżet spada poniżej `block_threshold`, funkcja najpierw inkrementuje `uzyto`, dopisuje endpoint do `historia` i zapisuje `af_budget.json`, a dopiero potem rzuca `BladBudzetu`. Każde zablokowane (niewysłane) zapytanie sztucznie nabija licznik zużycia, wpędza `pozostalo` w wartości ujemne i zaśmieca `historia` w `af_budget_status()`.
+- Pewność: wysoka
+
+### G-utils-8 · `send_message_to_user`, `check_and_alert_agent_down` i `check_and_alert_accuracy` nie łapią `psycopg2.Error`
+- Status: POTWIERDZONE → NAPRAWIONE (`_AWARIE_BAZY`) — PR #148
+- Miejsce: telegram_notify.py:275,476,504 (por. telegram_notify.py:38)
+- Kod: `_AWARIE_BAZY = (psycopg2.Error, RuntimeError, OSError)` / `except (OSError, RuntimeError, KeyError, TypeError, ValueError) as e:` / `except (OSError, ValueError, RuntimeError) as e:`
+- Problem: `psycopg2.Error` dziedziczy bezpośrednio po `Exception`, nie po `OSError`/`RuntimeError`/`ValueError`. Mimo że na linii 38 moduł definiuje `_AWARIE_BAZY` z `psycopg2.Error`, trzy powyższe funkcje go pomijają. Przy awarii Postgresa (`OperationalError`, `InterfaceError`, blokada quoty) wyjątek nie zostaje złapany i przerywa wywołujący potok zamiast zalogować ostrzeżenie i zwrócić `False`.
+- Pewność: wysoka
+
+### G-utils-9 · Brak escapowania HTML w `send_wynik_update` i `send_alert` (w tym surowy `<` w `check_and_alert_accuracy`)
+- Status: POTWIERDZONE → NAPRAWIONE (escape mecz/typ/wynik/tytuł, `&lt;`); `body` send_alert świadomie bez escape (wołający wstawia HTML) — PR #148
+- Miejsce: telegram_notify.py:366-371,417,501
+- Kod: `msg = (f"<b>FootStats – wynik meczu</b>\n{mecz}\nTyp AI: <b>{ai_tip}</b>\nWynik: {actual_result} → {status}")` / `text = f"⚠️ <b>ALERT: {title}</b>\n{body}"` / `f"Rolling {window}: {acc:.1f}% < {threshold_pct}% progu. Sprawdź kalibrację!",`
+- Problem: `_send` domyślnie używa `parse_mode="HTML"`. `send_wynik_update` wstawia niezaescapowane `mecz` (np. `"Brighton & Hove Albion"`), `ai_tip` (typy złożone z `&`, np. `"BTTS & OVER 2.5"`, `"1 & GG2H"`) i `actual_result`. `send_alert` nie escapuje `title` ani `body`, a `check_and_alert_accuracy` przekazuje do niego surowy znak `<` (`< 35.0%`), co wywołuje HTTP 400 (`can't parse entities`) w Telegram API i zmusza `_send` do fallbacku bez formatowania (wysyłając użytkownikowi surowe znaczniki `<b>...</b>`).
+- Pewność: wysoka
+
+### G-utils-10 · `_Conn.__init__` nie obsługuje >1 martwego lub pół-martwego połączenia w puli PgBouncer/Neon
+- Status: CZĘŚCIOWO — w logach prod brak takich błędów; jedna ponowna próba dodana — PR #148
+- Miejsce: db.py:83-107
+- Kod: `raw = pool.getconn(); if raw.closed: ... raw = pool.getconn()` / `try: with raw.cursor() as _cur: _cur.execute("SET search_path TO public") except psycopg2.Error: ... raise`
+- Problem: Po idle timeoucie poolera w `ThreadedConnectionPool` (do `maxconn=10`) wiele połączeń może wygasnąć jednocześnie. `if raw.closed:` sprawdza stan tylko raz (gdy drugie połączenie z puli też jest zamknięte, `SET search_path` od razu rzuca `InterfaceError`). Dla połączeń pół-martwych (`raw.closed == 0`, zerwane TCP po stronie serwera) `SET search_path` rzuca `OperationalError`, zamyka połączenie i natychmiast propaguje wyjątek zamiast jednokrotnie pobrać świeże połączenie — każde przeterminowane połączenie w puli powoduje więc widoczny błąd w API/jobie aż do opróżnienia puli.
+- Pewność: wysoka
+
+### G-utils-11 · `_load_mappings()` wywołuje `_seed_mappings_file()` poza `try/except OSError`, a błędy JSON połyka bez logu
+- Status: POTWIERDZONE → NAPRAWIONE (seed w try + log) — PR #148
+- Miejsce: normalize.py:373-380
+- Kod: `_seed_mappings_file()` / `try: data = json.loads(_MAPPINGS_PATH.read_text(encoding="utf-8")) ... except (json.JSONDecodeError, OSError, AttributeError): pass`
+- Problem: Gdy `data/team_mappings.json` nie istnieje w środowisku tylko do odczytu (np. kontener bez praw zapisu w katalogu kodu), `_seed_mappings_file()` próbuje utworzyć katalog i zapisać plik poza blokiem `try`, wywalając `normalize_team_name()` mimo obecności `_DEFAULT_MAPPINGS` w pamięci. Z kolei w linii 379-380 uszkodzony `team_mappings.json` jest połykany przez `pass` bez żadnego `log.warning`.
+- Pewność: średnia
+
+### P-utils-1 · Zakotwiczona biała lista rynków w `betting.py` zamiast czarnej listy `_PREFIKS_NIE_TOTAL` i zachłannego `opisowy`
+- Status: PRZYJĘTY częściowo — PR #148 (sufiks Szansy + total zakotwiczony; pełna biała lista ODŁOŻONA)
+- Miejsce: betting.py:308-452
+- Pomysł: Odciąć wyłącznie znany sufiks `(Szansa: ...)` przed wszystkimi dopasowaniami (w tym handicapem `hcp`), zastąpić ogólne `if "OVER" in tip or "UNDER" in tip:` zakotwiczonym wzorcem totalu goli (`^(?:(?:GOLE|GOLI|GOALS?|TOTAL)\s+)?(OVER|UNDER)\s+(\d+(?:[.,]\d+)?)(?:\s+(?:GOLE|GOLI|GOALS?))?$`) oraz zawęzić `opisowy` do jawnych opisów 1X2 (np. `wygrana ...`, `remis`) zamiast dowolnego `\(.*\)`.
+- Zysk: Domyka całą klasę błędnych rozliczeń (G-utils-2, G-utils-3) w trybie fail-closed (`None` dla nierozpoznanego rynku). Mierzalne testami jednostkowymi na historycznych typach i zestawem złośliwych/nieobsługiwanych rynków (`OVER 8.5 CORNERS`, `1X OVER 1.5`, `1 (DNB)`, `1 (-1.5) (Szansa: 65%)`).
+- Koszt/ryzyko: mały — zmiana lokalna w `oblicz_tip_correct`, łatwa do zweryfikowania istniejącą suitą testów rozliczeń.
+
+### P-utils-2 · Konsolidacja I/O cache/budżetu API-Football (`cache.py` ↔ `logging.py`) z atomowym zapisem i `time.monotonic()`
+- Status: ODŁOŻONY — API-Football wyłączone (APISPORTS_ENABLED=0), zysk dziś zerowy
+- Miejsce: cache.py:64-94,174-294 (oraz logging.py:114-173,275-343)
+- Pomysł: Przenieść cały zapis/odczyt `af_cache.json` i `af_budget.json` do jednego miejsca w `cache.py` z blokadą `threading.Lock` i prawdziwie atomowym zapisem przez unikalny plik tymczasowy (`tempfile.NamedTemporaryFile(dir=..., delete=False)` + `os.replace`, zamiast nieatomowego `write_text` w `cache.py` i współdzielonego `.tmp` w `logging.py:149`), a w `_rate_guard()` i TTL RAM cache zamienić `datetime.now()` na `time.monotonic()` (odporność na cofnięcie zegara/DST, gdzie `delta < 0` usypia `_rate_guard` na >1h). W `logging.py` zostawić tylko thin wrapper/re-export.
+- Zysk: Eliminuje uszkodzenia plików JSON przy współbieżności/crashu, znosi cykliczną zależność `logging.py` ↔ `cache.py`, usuwa duplikację logiki budżetu oraz ryzyko wielogodzinnego `time.sleep` przy zmianie czasu. Mierzalne testem wielowątkowym zapisu budżetu i zmniejszeniem duplikacji kodu.
+- Koszt/ryzyko: średni — wymaga zachowania sygnatur re-eksportowanych z `utils/logging.py`.
+
+### P-utils-3 · Lookup aliasów przed zdjęciem prefiksów tożsamości + automatyczny strażnik osiągalności słowników w `normalize.py`
+- Status: PRZYJĘTY częściowo — PR #148 (fallback aliasu); strażnik osiągalności słowników ODŁOŻONY
+- Miejsce: normalize.py:210-217,233-337,423-435
+- Pomysł: Sprawdzać `_load_mappings()` przed zdjęciem prefiksów z `_PREFIKSY_TOZSAMOSCI` (albo sprawdzać przed i po `_remove_prefixes_suffixes`) oraz dodać niezmiennik (w teście lub weryfikacji słownika), że każdy klucz w `_DEFAULT_MAPPINGS` jest osiągalny przez etap normalizacji i każda nazwa w `_RYWALE_TEGO_SAMEGO_MIASTA` jest faktycznym wynikiem `normalize_team_name`.
+- Zysk: Naprawia G-utils-1 i gwarantuje na przyszłość, że żaden nowo dopisany alias ani para rywali z jednego miasta nie stanie się po cichu martwym kodem po zmianie `_PREFIXES`/`_SUFFIXES`. Mierzalne w 100% deterministycznym testem spójności wszystkich wpisów obu tabel.
+- Koszt/ryzyko: mały — minimalna zmiana w `normalize_team_name`, natychmiastowa ochrona przed regresją w rozliczaniu kuponów.
+
+### Pliki nieprzeczytane
+- `__init__.py` (0 linii)
+- `cache_evict.py` (42 linie)
+- `console.py` (14 linii)
+- `exceptions.py` (22 linie)
+- `helpers.py` (37 linii)
+- `mailer.py` (75 linii)
+- `paths.py` (58 linii)

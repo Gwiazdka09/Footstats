@@ -80,31 +80,37 @@ class _Conn:
     def __init__(self) -> None:
         import psycopg2
         pool = _get_pool()
-        raw = pool.getconn()
-        if raw.closed:
-            # Martwa conn z puli (Neon idle timeout) — wymień na świeżą
-            try:
-                pool.putconn(raw, close=True)
-            except Exception:  # noqa: BLE001 — best-effort cleanup martwej conn
-                pass
+        # Dwie proby: po idle timeoucie poolera kilka conn w puli bywa martwych
+        # albo na wpol martwych naraz (zamkniete TCP, `closed == 0`) — pierwsza
+        # zla conn nie powinna wywracac API/joba (G-utils-10, Gemini 18.12).
+        for proba in range(2):
             raw = pool.getconn()
-        self._raw = raw
-        # Neon pooler (PgBouncer transaction-pooling) nie gwarantuje session
-        # search_path → losowo "no schema has been selected" na unqualified
-        # CREATE TABLE/SELECT (flaky start _init_db). Startup-options są odrzucane
-        # przez pooler, więc ustawiamy per-połączenie jako SQL — w tej samej
-        # transakcji co kolejne zapytania (ten sam backend → search_path trzyma).
-        try:
-            with raw.cursor() as _cur:
-                _cur.execute("SET search_path TO public")
-        except psycopg2.Error:
-            # SET padło (na wpół-martwa conn z poolera) — oddaj ZAMKNIĘTĄ do puli,
-            # inaczej conn nigdy nie wraca → wyciek → wyczerpanie puli (maxconn=10).
+            if raw.closed:
+                # Martwa conn z puli (idle timeout) — wymien na swieza
+                try:
+                    pool.putconn(raw, close=True)
+                except Exception:  # noqa: BLE001 — best-effort cleanup martwej conn
+                    pass
+                raw = pool.getconn()
+            # Pooler (PgBouncer transaction-pooling) nie gwarantuje session
+            # search_path → losowo "no schema has been selected" na unqualified
+            # CREATE TABLE/SELECT (flaky start _init_db). Startup-options sa odrzucane
+            # przez pooler, wiec ustawiamy per-polaczenie jako SQL — w tej samej
+            # transakcji co kolejne zapytania (ten sam backend → search_path trzyma).
             try:
-                pool.putconn(raw, close=True)
+                with raw.cursor() as _cur:
+                    _cur.execute("SET search_path TO public")
+                break
             except psycopg2.Error:
-                pass
-            raise
+                # SET padlo (na wpol-martwa conn) — oddaj ZAMKNIETA do puli,
+                # inaczej conn nigdy nie wraca → wyciek → wyczerpanie puli (maxconn=10).
+                try:
+                    pool.putconn(raw, close=True)
+                except psycopg2.Error:
+                    pass
+                if proba == 1:
+                    raise
+        self._raw = raw
 
     @staticmethod
     def _fix(sql: str) -> str:

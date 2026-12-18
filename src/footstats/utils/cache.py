@@ -221,9 +221,12 @@ def _af_cache_set(klucz: str, dane: dict, stare_dane: dict | None = None):
     # Sprawdz czy warto nadpisac
     if stare_dane is not None and klucz in cache:
         # Prosta heurystyka: porownaj liczbe elementow odpowiedzi
-        n_nowe = len(dane.get("response", dane)) if isinstance(dane, dict) else len(dane)
-        n_star = len(stare_dane.get("response", stare_dane)) if isinstance(stare_dane, dict) else len(stare_dane)
-        if n_nowe <= n_star:
+        n_nowe = len(dane.get("response") or []) if isinstance(dane, dict) else len(dane or [])
+        n_star = len(stare_dane.get("response") or []) if isinstance(stare_dane, dict) else len(stare_dane or [])
+        # Tylko UBOZSZE nie nadpisuja. Rowna liczebnosc = swieze dane (np. NS -> FT
+        # w tej samej liscie meczow) — odrzucanie ich zostawialo wygasly `ts`
+        # i kazde kolejne get pudlowalo w platne API (G-utils-5, Gemini 18.12).
+        if n_nowe < n_star:
             console.print(
                 f"[dim]AF Cache: nowe dane ({n_nowe}) nie bogatsze niz stare "
                 f"({n_star}) – zatrzymuje stary cache.[/dim]"
