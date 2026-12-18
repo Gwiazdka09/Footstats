@@ -314,7 +314,9 @@ def _pred_ml_z_v2(markets: dict) -> dict | None:
     Prawdopodobienstwa v2 sa w procentach 0-100 (tak jak w v1).
     """
     mr = markets.get("match_result") or {}
-    if mr.get("prob_home") is None:
+    # Komplet 1X2 albo nic — brak remisu/gosci jako 0 dawal zmyslone 100/0/0
+    # (G-scrapers-2-5, Gemini 18.12).
+    if any(mr.get(k) is None for k in ("prob_home", "prob_draw", "prob_away")):
         return None
 
     # Most likely score: "0-1" -> {"home": 0, "away": 1}.
@@ -330,8 +332,8 @@ def _pred_ml_z_v2(markets: dict) -> dict | None:
     xg = markets.get("expected_goals") or {}
     return {
         "prob_home_win": mr["prob_home"],
-        "prob_draw":     mr.get("prob_draw", 0),
-        "prob_away_win": mr.get("prob_away", 0),
+        "prob_draw":     mr["prob_draw"],
+        "prob_away_win": mr["prob_away"],
         # Brak rynku = None, nie 0% (parser odroznia brak od zera).
         "prob_over_25":  (markets.get("over_under") or {}).get("prob_over_25"),
         "prob_btts_yes": (markets.get("btts") or {}).get("prob_yes"),

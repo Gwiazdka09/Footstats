@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import logging
 
+import requests
+
 from footstats.scrapers.sources.af_source import APIFootballSource
 from footstats.scrapers.sources.footballdata_source import FootballDataSource
 from footstats.scrapers.sources.flashscore_source import FlashScoreSource
@@ -45,10 +47,13 @@ def fetch_all(date: str) -> dict[str, list[MatchData]]:
     for source in get_sources():
         try:
             wynik[source.name] = source.fetch(date)
-        except (KeyError, TypeError, ValueError, AttributeError):
+        except (KeyError, TypeError, ValueError, AttributeError,
+                requests.RequestException, OSError) as e:
             # Dodatkowa siatka bezpieczeństwa — implementacje ResultsSource
             # powinny już być graceful (kontrakt Protocol), ale agregator
-            # nie może paść przez błąd jednego źródła.
+            # nie może paść przez błąd jednego źródła. Głośno: cicha utrata
+            # całego źródła (G-scrapers-2-3, Gemini 18.12).
+            logger.warning("Źródło %s padło dla %s: %r", source.name, date, e)
             wynik[source.name] = []
     return wynik
 
@@ -156,8 +161,13 @@ def consensus_result(home: str, away: str, date: str) -> str | None:
         )
         logger.warning("Rozjazd zrodel dla %s vs %s (%s): %s", home, away, date, opis)
 
-        najliczniejsze = sorted(glosy.values(), key=len, reverse=True)
-        if len(najliczniejsze[0]) == len(najliczniejsze[1]):
+        # Głos = unikalne ŹRÓDŁO, nie wpis: dubel jednego źródła nie może
+        # przegłosować innego 2:1 (G-scrapers-2-3, Gemini 18.12).
+        def _zrodla(grupa: list[MatchData]) -> int:
+            return len({m.source for m in grupa})
+
+        najliczniejsze = sorted(glosy.values(), key=_zrodla, reverse=True)
+        if _zrodla(najliczniejsze[0]) == _zrodla(najliczniejsze[1]):
             logger.warning(
                 "Rozjazd nierozstrzygniety dla %s vs %s — nie rozliczam, "
                 "kupon zostaje otwarty", home, away,
