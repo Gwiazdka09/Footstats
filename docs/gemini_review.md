@@ -756,3 +756,154 @@ Wszystkie punkty poza G-model-4 to **zmiany modelu** → wymagają decyzji użyt
 - `helpers.py` (37 linii)
 - `mailer.py` (75 linii)
 - `paths.py` (58 linii)
+
+## data (2026-12-18)
+
+Przejrzane pliki (5): `src/footstats/data/af_backfill.py` (536 linii), `src/footstats/data/af_stats.py` (223 linie), `src/footstats/data/context_scraper.py` (82 linie), `src/footstats/data/historical_loader.py` (1094 linie), `src/footstats/data/rozszczepienia.py` (151 linii).
+Pliki nieprzeczytane: brak (`src/footstats/data/__init__.py` ma 0 linii).
+
+### G-data-1 · `pobierz_statystyki` i `backfill()` traktują błędy HTTP 200 z API-Football jako trwały `brak_statystyk` i nie zamykają bramki
+- Status: NAPRAWIONE — PR #149 (`_fetch_statystyki_surowe` zwraca None przy niepustym `errors`)
+- Miejsce: src/footstats/data/af_backfill.py:112-114, :501-521 (delegacja do `src/footstats/scrapers/results_updater.py:300-323`)
+- Kod:
+  ```python
+  surowe, pozostalo = pobierz(api_key, para.af_fixture_id)
+  podsumowanie["pobrane"] += 1
+  if surowe is None:
+  ```
+- Problem: API-Football zwraca HTTP 200 z `"response": []` i niepustym polem `"errors"` przy przekroczeniu limitu minutowego (300/min), limitu dziennego oraz przy zawieszeniu konta (co `fixtures_ligi_sezonu` w `af_backfill.py:375-397` jawnie obsługuje). `pobierz_statystyki` deleguje jednak do `_fetch_statystyki_surowe` (`results_updater.py:300-323`), które nie sprawdza `errors` ani nie wywołuje `apisports_gate.zglos_odpowiedz()` / `blad_konta()`, więc zwraca pusty słownik `{}` zamiast `None`. W pętli `backfill()` — która nie ma żadnego dławienia tempa i na szybkim łączu przekroczy 300 req/min — taki wynik omija `if surowe is None:`, nie uruchamia `MAKS_BLEDOW_POD_RZAD` ani zatrzasku `wlaczone()` (`:497`), tylko zapisuje w `af_stats.parquet` trwały ślad `status="brak_statystyk"`, blokując te mecze przed pobraniem na zawsze.
+- Pewność: wysoka
+
+### G-data-2 · `load_cached()` ujednolica nazwy przez `rozszczepienia`, po czym `scal_statystyki()` łączy z `af_stats.parquet` po nieujednoliconych nazwach
+- Status: NAPRAWIONE — PR #149 (`scal_statystyki` przepuszcza `af` przez `scal_z_pliku` przed merge)
+- Miejsce: src/footstats/data/historical_loader.py:1069-1084 (oraz `src/footstats/data/af_stats.py:157-190`)
+- Kod:
+  ```python
+  from footstats.data.rozszczepienia import scal_z_pliku
+  df = scal_z_pliku(df)
+  # ...
+  df = scal_statystyki(df)
+  ```
+- Problem: `load_cached()` przepisuje stare pisownie klubów w `df` na kanoniczne (`scal_z_pliku(df)`), a potem wywołuje `scal_statystyki(df)`, które robi `merge` z `af_stats.parquet` po dokładnym kluczu `(date, home, away)` (`af_stats.py:119-123, 188-190`) bez zastosowania `scal_z_pliku` do ramki `af`. Dla każdego klubu dopisanego do `data/rozszczepione_kluby.json` po backfillu (lub backfillowanego z surowego `full_dataset.parquet`) wiersze w `af_stats.parquet` mają starą nazwę, a `df` nową — złączenie cicho pudłuje i gubi opłacone statystyki `hst`/`ast`/`xg` dla całej starszej historii klubu. Dodatkowo kolejny przebieg `backfill()` po `load_cached(z_af=False)` nie znajduje tych meczów w `_klucze_pobrane()` i płaci za te same `fixture_id` drugi raz.
+- Pewność: wysoka
+
+### G-data-3 · `regresje_datasetu()` przepuszcza utratę całego bieżącego sezonu oraz całkowite zniknięcie pilnowanej kolumny
+- Status: NAPRAWIONE — PR #149 (strażnik cofnięcia `max(date)` per liga + zniknięcie kolumny)
+- Miejsce: src/footstats/data/historical_loader.py:919-924 (oraz `:322-323`, `:478-482`)
+- Kod:
+  ```python
+  if len(s) and (len(s) - len(n)) / len(s) > _PROG_REGRESJI:
+      problemy.append(f"{liga}: meczow {len(s)} -> {len(n)}")
+  if kol not in s.columns or kol not in n.columns or not len(s) or not len(n):
+  ```
+- Problem: Strażnik jakości ma dwie ciche luki: (1) Gdy w `download_fdco_seasons()` (`:478-482`) pobranie CSV bieżącego sezonu się nie powiedzie, sezon jest po cichu pomijany bez fallbacku do poprzedniego cache. W pierwszej połowie sezonu (sierpień–grudzień) cały bieżący sezon to `< 4.5%` zbioru 11-sezonowego, czyli poniżej `_PROG_REGRESJI = 0.05` — a `regresje_datasetu()` nie sprawdza cofnięcia `max(date)` per liga, więc `download_all()` nadpisuje `full_dataset.parquet` z historią ligi urwaną na maju. (2) `_wpisz_kursy()` (`:322-323`) nie tworzy kolumn docelowych, gdy nie dopasuje żadnego wariantu; przy globalnej zmianie nazw kolumn kursów u źródła (np. `odds_over25`) kolumna znika z `n.columns`, a warunek `kol not in n.columns` w `:923` po cichu pomija kontrolę zamiast zgłosić spadek pokrycia do 0%.
+- Pewność: wysoka
+
+### G-data-4 · `SCIEZKA_AF_STATS` jest zamrożona przy imporcie — monkeypatch `historical_loader.CACHE_DIR` nadal czyta i nadpisuje produkcyjny `af_stats.parquet`
+- Status: NAPRAWIONE — PR #149 (`sciezka_af_stats()` wiązana przy wywołaniu)
+- Miejsce: src/footstats/data/af_stats.py:52-56 (oraz `:87`, `:110` i `src/footstats/data/af_backfill.py:468`)
+- Kod:
+  ```python
+  from footstats.data.historical_loader import CACHE_DIR
+  SCIEZKA_AF_STATS = CACHE_DIR / "af_stats.parquet"
+  ```
+- Problem: Dokładnie ten sam błąd wczesnego wiązania, który `historical_loader.sciezka_pelnego()` (`:90-99`) eliminuje funkcją. Po `monkeypatch.setattr(hl, "CACHE_DIR", tmp_path)` wywołanie `load_cached()` (z domyślnym `z_af=True`) czyta tymczasowy `full_dataset.parquet`, ale `scal_statystyki()` wczytuje prawdziwy `data/hist_cache/af_stats.parquet` z repozytorium; natomiast `zapisz_af_stats(df)` albo `backfill(..., sciezka=None)` nadpisze produkcyjny plik `af_stats.parquet` w repo.
+- Pewność: wysoka
+
+### G-data-5 · `backfill()` zeruje zwracany licznik `podsumowanie["blad_pobrania"]` przy każdym udanym zapytaniu
+- Status: NAPRAWIONE — PR #149 (osobny licznik `bledy_pod_rzad`)
+- Miejsce: src/footstats/data/af_backfill.py:509-517
+- Kod:
+  ```python
+  podsumowanie["blad_pobrania"] += 1
+  if podsumowanie["blad_pobrania"] >= MAKS_BLEDOW_POD_RZAD:
+      podsumowanie["powod_stopu"] = "bledy_pobrania"
+      break
+  continue
+  podsumowanie["blad_pobrania"] = 0
+  ```
+- Problem: To samo pole w zwracanym słowniku raportu pełni rolę sumarycznej metryki błędów i licznika błędów z rzędu. Każde udane zapytanie zeruje `podsumowanie["blad_pobrania"]` (`:517`), więc przebieg z przerywanymi błędami sieci (np. kilkadziesiąt nieudanych zapytań przeplatanych pojedynczymi sukcesami) raportuje `"blad_pobrania": 0` i łamie bilans `pobrane == ok + bez_statystyk + blad_pobrania`. Licznik serii powinien być osobną zmienną lokalną.
+- Pewność: wysoka
+
+### G-data-6 · `_try_fbref_shooting` łączy po złej nazwie kolumny, kasuje xG dla całego sezonu przy jednym nierozegranym meczu i keszuje same `pd.NA` na 30 dni
+- Status: ODŁOŻONE — ścieżka FBref nieużywana w potoku (`include_xg=False` wszędzie); naprawa przy jej włączeniu
+- Miejsce: src/footstats/data/historical_loader.py:761-774 (oraz `:728-729`)
+- Kod:
+  ```python
+  merged = sched_flat.merge(shots_flat[[game_col, team_col, xg_col]], on=game_col, how="left")
+  out2["xg_home"] = home_xg["xg_home"].values if len(home_xg) == len(out2) else pd.NA
+  out2["xg_away"] = away_xg["xg_away"].values if len(away_xg) == len(out2) else pd.NA
+  ```
+- Problem: (1) Mimo osobnego wyszukania `sched_game_col` (`:759`) i `game_col` (`:758`), `merge` używa `on=game_col`, co rzuca `KeyError`, gdy nazwy kolumn są różne (np. `game` vs `match_id`). (2) Przypisanie `.values` pod warunkiem `len(home_xg) == len(out2)` powoduje, że choćby jeden nierozegrany lub brakujący mecz w terminarzu zamienia cały sezon w `pd.NA`, a przy równej długości przypisuje wartości pozycyjnie bez złączenia po kluczu meczu. (3) Zwrócona ramka nie odfiltrowuje wierszy bez xG (w przeciwieństwie do `:721`), więc `_download_fbref_one` (`:728-729`) zapisuje ramkę samych `pd.NA` jako ważny plik cache na 30 dni.
+- Pewność: wysoka
+
+### G-data-7 · `merge_xg_into_dataset` zostawia kolumny `xg_*` w dtype `object` z `pd.NA` (pomijane przez `_normalizuj_typy`) i łączy po uciętych 12 znakach bez ligi
+- Status: ODŁOŻONE — jw., `merge_xg_into_dataset` nie biegnie na prod
+- Miejsce: src/footstats/data/historical_loader.py:818-833, :852-859 (oraz `:81-84`)
+- Kod:
+  ```python
+  if "xg_home" not in df_main.columns:
+      df_main["xg_home"] = pd.NA
+  key = (str(r["home"]).lower()[:12], str(r["away"]).lower()[:12], str(r["date"])[:10])
+  ```
+- Problem: (1) Inicjalizacja kolumn wartością `pd.NA` oraz zwrot `pd.NA` z `_lookup` (`:852`) tworzy kolumnę typu `object` mieszającą `float` i `pd.NA`. `_normalizuj_typy()` (`:81-84`) konwertuje wyłącznie `ExtensionDtype`, więc `object` z `pd.NA` przechodzi nietknięty i wywraca operacje numeryczne / serializację parquet. (2) Klucz `lower()[:12]` bez `league` (wbrew docstringowi `:807`) i bez `normalize_team_name` jednocześnie nie dopasowuje standardowych wariantów nazw (`Man United` vs `Manchester United`, `FC Bayern` vs `Bayern`) i skleja różne zespoły o tym samym 12-znakowym prefiksie (np. rezerwy z pierwszą drużyną).
+- Pewność: wysoka
+
+### G-data-8 · TTL plików cache porównuje czas lokalny (`Timestamp.now()`) ze znacznikiem UTC z `st_mtime`
+- Status: NAPRAWIONE — PR #149 (`_wiek_pliku_h` z `time.time()`, 4 miejsca)
+- Miejsce: src/footstats/data/historical_loader.py:457-461 (oraz `:540`, `:557`, `:670`)
+- Kod:
+  ```python
+  zapisany = pd.Timestamp(cache_f.stat().st_mtime, unit="s")
+  wiek_h = (pd.Timestamp.now() - zapisany).total_seconds() / 3600
+  return wiek_h < TTL_BIEZACY_SEZON_H
+  ```
+- Problem: `pd.Timestamp(epoch, unit="s")` zwraca naiwny timestamp w UTC, a `pd.Timestamp.now()` zwraca naiwny timestamp w lokalnej strefie czasowej hosta. W Polsce (UTC+1/+2) wiek cache jest zawyżony o 1–2 h (wygasa przedwcześnie), a w strefach UTC−N jest zaniżony o N godzin (cache trzyma nieświeże dane dłużej niż TTL). Proste `(time.time() - cache_f.stat().st_mtime) / 3600` eliminuje przesunięcie strefy.
+- Pewność: wysoka
+
+### G-data-9 · `wykryj_rozszczepienia()` pomija duplikaty różniące się samą wielkością liter, jeśli ich zakresy dat na siebie zachodzą
+- Status: NAPRAWIONE — PR #149 (sam zapis + nakładające się zakresy → kanon = częstsza pisownia)
+- Miejsce: src/footstats/data/rozszczepienia.py:99-107
+- Kod:
+  ```python
+  elif b_max < a_min:
+      stara, nowa = b, a
+  else:
+      continue  # zakresy zachodzą → grają równolegle
+  sam_zapis = a.casefold() == b.casefold()
+  ```
+- Problem: Warunek rozłączności dat (`a_max < b_min` / `b_max < a_min`) wykonuje się PRZED sprawdzeniem `sam_zapis = a.casefold() == b.casefold()`. Jeśli źródło zapisze w środku sezonu pojedynczy mecz inną wielkością liter (np. `Colon Santa FE` między meczami `Colon Santa Fe`), zakresy `[min, max]` na siebie zachodzą i para odpada na `else: continue` zanim `sam_zapis` zostanie w ogóle sprawdzone — mimo że dwie pisownie różniące się wyłącznie wielkością liter w tej samej lidze nie mogą być dwoma klubami.
+- Pewność: wysoka
+
+### G-data-10 · `context_scraper.py` to zaślepka zapisująca puste pliki JSON, z cichym `except: pass` i zepsutym dopasowaniem `top_teams`
+- Status: CZĘŚCIOWO — PR #149 (log zamiast `pass`); moduł NIE jest martwy: `ai/analyzer.py:870`, `operator/review.py:51`; zmiana `stake_level`/`top_teams` zmienia wejście LLM → ODŁOŻONE
+- Miejsce: src/footstats/data/context_scraper.py:39-40, :71-76
+- Kod:
+  ```python
+  top_teams = ["manchester city", "liverpool", "real madrid", "bayern", "psg", "arsenal", "barcelona"]
+  h_norm = _norm(home)
+  if h_norm in top_teams or a_norm in top_teams:
+  ```
+- Problem: Moduł nie pobiera żadnych danych (8 z 9 pól zawsze puste/`None`, `league_slug` nieużywane), a mimo to przy każdym wywołaniu zapisuje na dysk osobny plik `.json` i po cichu połyka błędy odczytu cache (`except (OSError, ValueError, KeyError): pass` w `:39-40`). Nawet jedyna aktywna reguła (`stake_level = "TOP"`) używa `_norm_ascii` zamiast `normalize_team_name`, przez co realne nazwy z API (`FC Bayern München` → `fc bayern munchen`, `Paris Saint-Germain` → `paris saint germain`, `FC Barcelona` → `fc barcelona`, `Arsenal FC` → `arsenal fc`) nigdy nie trafiają w listę `top_teams`.
+- Pewność: wysoka
+
+### P-data-1 · Atomowy zapis `full_dataset.parquet`, fallback do starszego cache CSV i strażnik `max(date)` w `regresje_datasetu`
+- Status: PRZYJĘTY CZĘŚCIOWO — PR #149 (strażnik `max(date)`); atomowy zapis i fallback CSV ODŁOŻONE
+- Miejsce: src/footstats/data/historical_loader.py:475-482, :539-548, :916-933, :1045
+- Pomysł: Zastosować w `historical_loader.py` zapis atomowy (`tmp` + `os.replace`, spójny z `af_stats.zapisz_af_stats`), przy chwilowym błędzie pobrania CSV sięgnąć awaryjnie po istniejący plik `cache_f` (z `log.warning`) zamiast wyrzucać sezon/kraj z `frames`, a w `regresje_datasetu()` dodać kontrolę, że `max(date)` żadnej ligi nie cofnęło się względem poprzedniego datasetu.
+- Zysk: Chroni `full_dataset.parquet` przed uszkodzeniem przy przerwaniu zapisu i zamyka lukę, w której błąd jednego CSV bieżącego sezonu cofa historię ligi o kilka miesięcy poniżej progu 5%. Mierzalne testem regresji symulującym błąd pobrania bieżącego sezonu przy istniejącym zbiorze.
+- Koszt/ryzyko: mały — ~25 linii w jednym pliku, bez zmian w schemacie i kontrakcie `load_cached()`.
+
+### P-data-2 · Spójny kontrakt `rozszczepienia` ↔ `af_stats` oraz kluczowanie backfillu po `af_fixture_id`
+- Status: PRZYJĘTY CZĘŚCIOWO — PR #149 (późne wiązanie ścieżki + mapowanie w merge); kluczowanie po `af_fixture_id` ODŁOŻONE
+- Miejsce: src/footstats/data/af_stats.py:52-56, :157-190 oraz src/footstats/data/af_backfill.py:404-415
+- Pomysł: (1) Zamienić stałą `SCIEZKA_AF_STATS` na funkcję `sciezka_af_stats()` z późnym wiązaniem do `historical_loader.CACHE_DIR`; (2) w `scal_statystyki()` przepuszczać ramkę `af` przez tę samą mapę `rozszczepienia.scal_z_pliku()` (z deduplikacją po `af_fixture_id` przed kontrolą duplikatów klucza); (3) w `af_backfill` pomijać już pobrane mecze także po `af_fixture_id`, nie wyłącznie po `(date, home, away)`.
+- Zysk: Nowy wpis w `rozszczepione_kluby.json` przestaje po cichu odcinać historyczne `hst`/`ast`/`xg` z `af_stats.parquet` i nie powoduje ponownego wydawania requestów API-Football na te same mecze; zamyka też ryzyko nadpisania produkcyjnego `af_stats.parquet` w testach. Mierzalne przez `raport_pokrycia()` dla klubów z `rozszczepione_kluby.json`.
+- Koszt/ryzyko: mały — zmiany lokalne w dwóch plikach, pełna zgodność wsteczna z istniejącym `af_stats.parquet`.
+
+### P-data-3 · Usunięcie martwej zaślepki `context_scraper.py` i wydzielenie/usunięcie nieużywanej ścieżki FBref z `historical_loader.py`
+- Status: ODRZUCONY dla `context_scraper` (ma wołających); usunięcie FBref ODŁOŻONE
+- Miejsce: src/footstats/data/context_scraper.py:1-82 oraz src/footstats/data/historical_loader.py:631-864
+- Pomysł: Po weryfikacji ewentualnych wywołań w repo usunąć niezaimplementowaną zaślepkę `context_scraper.py` (zamiast utrzymywać kod zapisujący puste pliki JSON na dysku) oraz usunąć lub przenieść poza `historical_loader.py` ~230 linii kodu `soccerdata`/FBref (`_download_fbref_one`, `_try_fbref_shooting`, `merge_xg_into_dataset`), który dubluje xG z `af_stats.parquet` i zawiera kilka usterek (`G-data-6`, `G-data-7`).
+- Zysk: Usuwa ponad 300 linii martwego/wadliwego kodu dającego fałszywe wrażenie działającego wzbogacania kontekstem i xG, zmniejsza liczbę plików cache na dysku oraz upraszcza utrzymanie `historical_loader.py`. Mierzalne redukcją kodu przy zachowaniu zielonego zestawu testów i niezmienionego `full_dataset.parquet`.
+- Koszt/ryzyko: mały — ścieżka produkcyjna (`download_all()` bez `include_xg=True`) nie używa FBref; jedyny warunek to sprawdzenie importów `get_match_context` i `download_fbref_xg` w pozostałych modułach.
