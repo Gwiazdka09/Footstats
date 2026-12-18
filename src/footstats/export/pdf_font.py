@@ -1,4 +1,5 @@
 from pathlib import Path
+from xml.sax.saxutils import escape
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 
@@ -43,3 +44,11 @@ def _pdf(tekst: str) -> str:
         "\u0105\u0107\u0119\u0142\u0144\u00f3\u015b\u017a\u017c\u0104\u0106\u0118\u0141\u0143\u00d3\u015a\u0179\u017b",
         "acelnoszzACELNOSZZ"
     ))
+
+
+def _pdf_xml(tekst: str) -> str:
+    """Tekst do `Paragraph` (ReportLab parsuje go jako XML). Komorki tabel biora
+    `_pdf` — tam escape pokazalby doslowne `&amp;`. "Brighton & Hove Albion"
+    wywracal caly raport (G-export-2, Gemini 18.12)."""
+    return escape(_pdf(tekst))
+

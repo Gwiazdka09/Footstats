@@ -278,6 +278,10 @@ def check_and_auto_pause(user_id: int = 1) -> bool:
 
 
 if __name__ == "__main__":
+    import argparse
+
+    # `--help` wychodzi przed DDL i odczytem bazy (G-operator-1, smoke operatora).
+    argparse.ArgumentParser(description="Stan bankrollu (DDL + odczyt).").parse_args()
     init_bankroll_tables()
     print(f"Aktualny bankroll: {get_current_bankroll()} PLN")
     streak = get_loss_streak()

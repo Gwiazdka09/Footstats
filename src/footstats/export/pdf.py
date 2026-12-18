@@ -7,7 +7,7 @@ from reportlab.lib.units import cm
 from reportlab.platypus import (SimpleDocTemplate, Paragraph, Spacer,
     Table as RLTable, TableStyle, HRFlowable, PageBreak, KeepTogether)
 from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY
-from footstats.export.pdf_font import _pdf, PDF_FONT, PDF_FONT_BOLD, FONT_OK
+from footstats.export.pdf_font import _pdf, _pdf_xml, PDF_FONT, PDF_FONT_BOLD, FONT_OK
 _s = _pdf  # alias używany wewnętrznie
 from footstats.config import VERSION, FINAL_REMIS_BOOST
 from footstats.core.value_bet import typy_zaklady
@@ -43,22 +43,23 @@ def eksportuj_pdf(wyniki_kolejki: list, nazwa_ligi: str,
     note = "" if FONT_OK else " [UWAGA: Brak DejaVuSans.ttf - ogonki zastapione ASCII.]"
     story = []
 
-    story.append(Paragraph(_pdf(f"FootStats {VERSION}  |  Raport Predykcji"), s_tit))
-    story.append(Paragraph(_pdf(
+    story.append(Paragraph(_pdf_xml(f"FootStats {VERSION}  |  Raport Predykcji"), s_tit))
+    story.append(Paragraph(_pdf_xml(
         f"Liga: {nazwa_ligi}  |  {datetime.now().strftime('%d.%m.%Y %H:%M')}  |  "
         f"Model: Poisson + Importance + Stage Recognition + Rewanz Vabank + H2H + Fortress{note}"
     ), s_sub))
     story.append(HRFlowable(width="100%", thickness=2, color=colors.HexColor("#1a5276"), spaceAfter=8))
 
     # Tabela zbiorcza
-    story.append(Paragraph(_pdf("Przeglad Kolejki"), s_h1))
+    story.append(Paragraph(_pdf_xml("Przeglad Kolejki"), s_h1))
     nagl  = [_pdf(x) for x in ["Data","Gospodarz","Goscie","Typ","1%","X%","2%","BTTS","Ov2.5","Czynniki","Inf."]]
     dane_t = [nagl]
     for wpis in wyniki_kolejki:
         m, w = wpis["mecz"], wpis["predykcja"]
         klas = wpis.get("klasyfikacja", {})
         ikony = (w.get("heur_g",{}).get("ikony","") + w.get("heur_a",{}).get("ikony","") +
-                 w.get("zemsta_g",{}).get("ikona","") + w.get("zemsta_a",{}).get("ikona",""))
+                 w.get("h2h_g",{}).get("ikona","") + w.get("h2h_a",{}).get("ikona","") +
+                 w.get("fortress_g",{}).get("ikona",""))
         cz  = _pdf((ikony + " " + w.get("imp_g",{}).get("label_plain",""))[:14].strip())
         inf = _pdf(klas.get("etykieta_pdf", "[LIGA]")[:12])
         dane_t.append([
@@ -89,7 +90,7 @@ def eksportuj_pdf(wyniki_kolejki: list, nazwa_ligi: str,
 
     # Szczegoly
     story.append(PageBreak())
-    story.append(Paragraph(_pdf("Szczegolowa Analiza Meczow"), s_h1))
+    story.append(Paragraph(_pdf_xml("Szczegolowa Analiza Meczow"), s_h1))
     for i, wpis in enumerate(wyniki_kolejki):
         m, w = wpis["mecz"], wpis["predykcja"]
         g, a = w["gospodarz"], w["gosc"]
@@ -98,13 +99,13 @@ def eksportuj_pdf(wyniki_kolejki: list, nazwa_ligi: str,
                                 color=colors.HexColor("#aed6f1"), spaceAfter=4))
         klas_pdf = wpis.get("klasyfikacja", {})
         etykieta_pdf = klas_pdf.get("etykieta_pdf", "")
-        blok.append(Paragraph(_pdf(
+        blok.append(Paragraph(_pdf_xml(
             f"{_s(m.get('data','-'))}  |  {g}  vs  {a}"
             + (f"  {etykieta_pdf}" if etykieta_pdf else "")
         ), s_h2))
         # Uwaga o dogrywce dla meczow final/single
         if w.get("single"):
-            blok.append(Paragraph(_pdf(
+            blok.append(Paragraph(_pdf_xml(
                 "UWAGA: Mecz bez rewanzu – mozliwa dogrywka/karne "
                 f"(szansa remisu po 90 min: {w['p_remis']:.0f}%, "
                 f"wzmocniona +{int((FINAL_REMIS_BOOST-1)*100)}% vs standard)."
@@ -129,19 +130,20 @@ def eksportuj_pdf(wyniki_kolejki: list, nazwa_ligi: str,
         ])
         blok.append(RLTable(dm, colWidths=[2.8*cm,2*cm,2.8*cm,2*cm], style=dm_st))
         blok.append(Spacer(1,0.1*cm))
-        blok.append(Paragraph(_pdf("  |  ".join(f"{r}({p}%)" for r,p in w["top5"])), s_bod))
-        blok.append(Paragraph(_pdf(
+        blok.append(Paragraph(_pdf_xml("  |  ".join(f"{r}({p}%)" for r,p in w["top5"])), s_bod))
+        blok.append(Paragraph(_pdf_xml(
             f"Lambda G={w['lambda_g']}  A={w['lambda_a']}  "
             f"Forma G={w['forma_g']:.1f}  A={w['forma_a']:.1f}"), s_bod))
         for naz,sz,pew in typy_zaklady(w):
-            blok.append(Paragraph(_pdf(f"{'*' if pew=='PEWNY' else '-'} {naz}: {sz} [{pew}]"),
+            blok.append(Paragraph(_pdf_xml(f"{'*' if pew=='PEWNY' else '-'} {naz}: {sz} [{pew}]"),
                                    s_ok if pew=="PEWNY" else(s_dob if pew=="DOBRY" else s_bod)))
-        blok.append(Paragraph(_pdf("Komentarz Analityka:"), s_bod))
-        blok.append(Paragraph(_pdf(komentarz_analityka(w)), s_kom))
+        blok.append(Paragraph(_pdf_xml("Komentarz Analityka:"), s_bod))
+        blok.append(Paragraph(_pdf_xml(komentarz_analityka(w)), s_kom))
         for d,heur in [(g,w.get("heur_g",{})), (a,w.get("heur_a",{}))]:
-            if heur.get("opis"): blok.append(Paragraph(_pdf(heur["opis"]), s_bod))
-        for d,zem  in [(g,w.get("zemsta_g",{})), (a,w.get("zemsta_a",{}))]:
-            if zem.get("opis"):  blok.append(Paragraph(_pdf(zem["opis"]),  s_bod))
+            if heur.get("opis"): blok.append(Paragraph(_pdf_xml(heur["opis"]), s_bod))
+        # predict_match zwraca h2h_g/h2h_a, nie zemsta_* (G-export-1, Gemini 18.12).
+        for d,zem  in [(g,w.get("h2h_g",{})), (a,w.get("h2h_a",{}))]:
+            if zem.get("opis"):  blok.append(Paragraph(_pdf_xml(zem["opis"]),  s_bod))
         blok.append(Spacer(1,0.3*cm))
         story.append(KeepTogether(blok))
         if (i+1) % 4 == 0 and i+1 < len(wyniki_kolejki):
@@ -150,7 +152,7 @@ def eksportuj_pdf(wyniki_kolejki: list, nazwa_ligi: str,
     # Tabela ligowa
     if df_tabela is not None and not df_tabela.empty:
         story.append(PageBreak())
-        story.append(Paragraph(_pdf(f"Tabela: {nazwa_ligi}"), s_h1))
+        story.append(Paragraph(_pdf_xml(f"Tabela: {nazwa_ligi}"), s_h1))
         nagl_t = [_pdf(x) for x in ["Poz.","Druzyna","M","W","R","P","Bramki","+/-","Pkt"]]
         dane_tb = [nagl_t]
         for _,r in df_tabela.iterrows():
@@ -174,7 +176,7 @@ def eksportuj_pdf(wyniki_kolejki: list, nazwa_ligi: str,
 
     story.append(Spacer(1, 0.4*cm))
     story.append(HRFlowable(width="100%", thickness=0.8, color=colors.grey))
-    story.append(Paragraph(_pdf(
+    story.append(Paragraph(_pdf_xml(
         f"FootStats {VERSION}  |  Poisson + Stage Recognition + Rewanz Vabank + Importance +  "
         "Fatigue/Rotation + H2H + Fortress + Two-Leg  |  "
         "Dane: football-data.org  |  TYLKO DO UZYTKU ANALITYCZNEGO"

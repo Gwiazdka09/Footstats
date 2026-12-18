@@ -1203,7 +1203,18 @@ def settle_manual_coupons(dry_run: bool = False, verbose: bool = True) -> dict:
     return stats
 
 
-if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
+def _main(argv: list[str] | None = None) -> None:
+    """CLI. `--help` MUSI wyjsc przed jakimkolwiek rozliczeniem — smoke operatora
+    wolal `--help` i dostawal realne rozliczenie na prod (G-operator-1)."""
+    import argparse
 
-    settle_active_coupons(days_back=3, dry_run=False, verbose=True)
+    parser = argparse.ArgumentParser(description="Rozliczanie aktywnych kuponow.")
+    parser.add_argument("--days-back", type=int, default=3)
+    parser.add_argument("--dry-run", action="store_true", help="bez zapisu do bazy")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO)
+    settle_active_coupons(days_back=args.days_back, dry_run=args.dry_run, verbose=True)
+
+
+if __name__ == "__main__":
+    _main()
