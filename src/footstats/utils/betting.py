@@ -167,6 +167,11 @@ _RE_TOTAL_GOLI = re.compile(
 _SUFIKS_SZANSY = re.compile(r"\s*\(\s*SZANSA[^)]*\)\s*$")
 # Opis 1X2 w nawiasie bez liczb i bez kwalifikatorow zmieniajacych rynek.
 _KWALIFIKATOR_NIE_1X2 = re.compile(r"\d|DNB|DO ZERA|AWANS|HANDICAP|HCP|ZWROT")
+# Rynek inny niz gole schowany w nawiasie: "OVER 9.5 (rozne)" — po zdjeciu nawiasu
+# wygladalby jak total goli (Sourcery, PR #148).
+_NAWIAS_NIE_GOLE = re.compile(
+    r"\([^)]*(KARTK|ROŻN|ROZN|RZUT|CORNER|CARD|STRZA|SHOT|FAUL|SPAL|OFFSIDE)"
+)
 
 _PREFIKS_NIE_TOTAL = re.compile(
     r"^(1|2|X|GOSPODARZ|GOŚĆ|GOSC|GOŚCIE|GOSCIE|KARTKI|KARTKA|ROŻNE|ROZNE|RZUTY|"
@@ -374,7 +379,8 @@ def oblicz_tip_correct(ai_tip: str, actual_result,
         if total_goals is None: return None
         try:
             val_match = re.search(f"({_LICZBA})", tip_bez_nawiasu)
-            if val_match and not _RE_TOTAL_GOLI.match(tip_bez_nawiasu):
+            if val_match and (not _RE_TOTAL_GOLI.match(tip_bez_nawiasu)
+                              or _NAWIAS_NIE_GOLE.search(tip)):
                 log.warning("Typ %r ma OVER/UNDER, ale nie jest totalem goli meczu"
                             " — noga zostaje NIEROZLICZONA", tip)
                 return None

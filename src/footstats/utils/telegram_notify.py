@@ -455,7 +455,7 @@ def check_and_alert_source_down(source_name: str, ok: bool, n_wyniki: int,
     przyczyna = f"\nPrzyczyna: {html.escape(powod)}" if powod else ""
     send_alert(
         f"Scraper {source_name}: 0 wydarzeń / niedostępny",
-        f"{source_name}: pobrano {n_wyniki} wydarzeń (ok={ok}) — pipeline może działać "
+        f"{html.escape(source_name)}: pobrano {n_wyniki} wydarzeń (ok={ok}) — pipeline może działać "
         f"na pustych danych.{przyczyna}",
     )
     return True

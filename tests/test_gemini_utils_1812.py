@@ -1,5 +1,4 @@
 """Znaleziska Gemini z przeglądu modułu utils (docs/gemini_review.md, 2026-12-18)."""
-import logging
 
 import pytest
 
@@ -83,6 +82,7 @@ def test_af_cache_rowna_liczebnosc_nadpisuje(monkeypatch):
     monkeypatch.setattr(c, "_af_save_disk_cache", lambda d: zapisane.update(d))
     c._af_cache_set("k", {"response": [{"s": "FT"}]}, {"response": [{"s": "NS"}]})
     assert zapisane["k"]["data"] == {"response": [{"s": "FT"}]}
+    assert zapisane["k"]["ts"] != "2000-01-01"  # wygasly ts odswiezony
     c._af_cache_set("k", {"response": None}, {"response": [1]})  # bez TypeError
 
 
@@ -137,3 +137,18 @@ def test_conn_ponawia_po_polmartwej(monkeypatch):
     conn = db._Conn()
     assert conn._raw.pada is False
     assert pool.oddane and pool.oddane[0][1] is True
+
+
+# Sourcery PR #148: rynek nie-golowy w nawiasie nie rozlicza sie jako total goli.
+@pytest.mark.parametrize("tip", ["OVER 9.5 (rożne)", "UNDER 4.5 (kartki)", "OVER 2.5 (strzały celne)"])
+def test_over_z_rynkiem_w_nawiasie_nierozliczony(tip):
+    from footstats.utils.betting import oblicz_tip_correct
+    assert oblicz_tip_correct(tip, "2-1") is None
+
+
+def test_alert_zrodla_escapuje_nazwe(monkeypatch):
+    from footstats.utils import telegram_notify as t
+    wyslane = []
+    monkeypatch.setattr(t, "send_alert", lambda tytul, tresc: wyslane.append(tresc))
+    t.check_and_alert_source_down("<b>X", False, 0)
+    assert "&lt;b&gt;X" in wyslane[0]
