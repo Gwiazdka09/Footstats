@@ -3,7 +3,6 @@ import os
 import time
 
 import pandas as pd
-import pytest
 
 
 # G-data-1: HTTP 200 z niepustym "errors" (limit/zawieszenie) = nieudane zapytanie (None).
