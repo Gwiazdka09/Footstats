@@ -96,13 +96,21 @@ def wykryj_rozszczepienia(df: pd.DataFrame) -> list[dict]:
                 continue
             a_min, a_max = zakresy.loc[(liga, a)]
             b_min, b_max = zakresy.loc[(liga, b)]
+            sam_zapis = a.casefold() == b.casefold()
             if a_max < b_min:
                 stara, nowa = a, b
             elif b_max < a_min:
                 stara, nowa = b, a
+            elif sam_zapis:
+                # Ta sama nazwa inną wielkością liter w jednej lidze to nie mogą
+                # być dwa kluby, nawet gdy zakresy zachodzą (pojedynczy mecz
+                # "Colon Santa FE" w środku sezonu). Kanoniczna = częstsza
+                # (G-data-9, przegląd Gemini 18.12).
+                n_a = int(((dane["league"] == liga) & ((dane["home"] == a) | (dane["away"] == a))).sum())
+                n_b = int(((dane["league"] == liga) & ((dane["home"] == b) | (dane["away"] == b))).sum())
+                stara, nowa = (a, b) if n_a < n_b else (b, a)
             else:
                 continue  # zakresy zachodzą → grają równolegle
-            sam_zapis = a.casefold() == b.casefold()
             if not sam_zapis and not (sezony.loc[(liga, a)] & sezony.loc[(liga, b)]):
                 continue
             wynik.append({"liga": str(liga), "stara": stara, "nowa": nowa})

@@ -465,7 +465,7 @@ def backfill(
     """
     from footstats.core.apisports_gate import wlaczone
 
-    sciezka = Path(sciezka or af_stats.SCIEZKA_AF_STATS)
+    sciezka = Path(sciezka or af_stats.sciezka_af_stats())
     zebrane = af_stats.wczytaj_af_stats(sciezka)
     istniejace = _klucze_pobrane(zebrane)
     nowe: list[dict] = []
@@ -485,6 +485,7 @@ def backfill(
                                                         ignore_index=True)
         af_stats.zapisz_af_stats(laczne, sciezka)
 
+    bledy_pod_rzad = 0
     try:
         for para in pary:
             klucz = (pd.Timestamp(para.date).normalize(), para.home, para.away)
@@ -507,14 +508,16 @@ def backfill(
                 # ten mecz na zawsze. Jeden zly kwadrans zatrulby dane trwale,
                 # a nastepny przebieg wygladalby na kompletny.
                 podsumowanie["blad_pobrania"] += 1
+                bledy_pod_rzad += 1
                 log.warning("Fixture %s: zapytanie nieudane — mecz zostaje"
                             " do ponownej proby", para.af_fixture_id)
-                if podsumowanie["blad_pobrania"] >= MAKS_BLEDOW_POD_RZAD:
+                if bledy_pod_rzad >= MAKS_BLEDOW_POD_RZAD:
                     podsumowanie["powod_stopu"] = "bledy_pobrania"
                     break
                 continue
 
-            podsumowanie["blad_pobrania"] = 0
+            # Licznik serii osobno — suma w raporcie nie moze sie zerowac (G-data-5).
+            bledy_pod_rzad = 0
             wiersz = _wiersz_z_odpowiedzi(para, surowe)
             nowe.append(wiersz)
             istniejace.add(klucz)

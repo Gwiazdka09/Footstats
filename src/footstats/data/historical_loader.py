@@ -87,6 +87,13 @@ def _normalizuj_typy(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _wiek_pliku_h(plik: Path) -> float:
+    """Wiek pliku w godzinach. `time.time()` i `st_mtime` to oba epoch UTC —
+    `Timestamp.now()` (czas lokalny) minus `Timestamp(mtime)` (UTC) mylil sie
+    o przesuniecie strefy (G-data-8, przeglad Gemini 18.12)."""
+    return (time.time() - plik.stat().st_mtime) / 3600
+
+
 def sciezka_pelnego() -> Path:
     """Ścieżka pełnego datasetu — jedno miejsce zamiast literału w dwóch.
 
@@ -457,7 +464,7 @@ def _cache_wazny(cache_f: Path, sezon: str) -> bool:
     zapisany = pd.Timestamp(cache_f.stat().st_mtime, unit="s")
     if sezon != kod_sezonu():
         return zapisany >= _koniec_sezonu(sezon)
-    wiek_h = (pd.Timestamp.now() - zapisany).total_seconds() / 3600
+    wiek_h = _wiek_pliku_h(cache_f)
     return wiek_h < TTL_BIEZACY_SEZON_H
 
 
@@ -537,7 +544,7 @@ def download_fdco_new(countries: list[str] | None = None) -> pd.DataFrame:
         cache_f = CACHE_DIR / f"fdco_new_{cc}.parquet"
         # Plik new/ jest aktualizowany, trzymaj max 1 dzień cache
         if cache_f.exists():
-            age_h = (pd.Timestamp.now() - pd.Timestamp(cache_f.stat().st_mtime, unit="s")).total_seconds() / 3600
+            age_h = _wiek_pliku_h(cache_f)
             if age_h < 24:
                 frames.append(pd.read_parquet(cache_f))
                 continue
@@ -554,7 +561,7 @@ def download_fdco_new(countries: list[str] | None = None) -> pd.DataFrame:
 def _download_xgabora_matches() -> pd.DataFrame | None:
     cache_f = CACHE_DIR / "xgabora_matches.parquet"
     if cache_f.exists():
-        age_days = (pd.Timestamp.now() - pd.Timestamp(cache_f.stat().st_mtime, unit="s")).total_seconds() / 86400
+        age_days = _wiek_pliku_h(cache_f) / 24
         if age_days < 7:
             return pd.read_parquet(cache_f)
 
@@ -666,9 +673,7 @@ def _download_fbref_one(league: str, season: str) -> pd.DataFrame | None:
     fbref_league = _FBREF_LEAGUE_MAP.get(league, league)
     cache_f = CACHE_DIR / f"fbref_{fbref_league.replace(' ', '_').replace('-', '_')}_{season}.parquet"
     if cache_f.exists():
-        age_days = (
-            pd.Timestamp.now() - pd.Timestamp(cache_f.stat().st_mtime, unit="s")
-        ).total_seconds() / 86400
+        age_days = _wiek_pliku_h(cache_f) / 24
         if age_days < 30:  # FBref dane historyczne — cache 30 dni
             return pd.read_parquet(cache_f)
 
@@ -918,9 +923,23 @@ def regresje_datasetu(stary: pd.DataFrame, nowy: pd.DataFrame) -> list[str]:
         n = nowy[nowy["league"] == liga]
         if len(s) and (len(s) - len(n)) / len(s) > _PROG_REGRESJI:
             problemy.append(f"{liga}: meczow {len(s)} -> {len(n)}")
+        # Utrata ogona (np. biezacy sezon nie pobral sie) to < 5% zbioru
+        # 11-sezonowego — liczba meczow jej nie widzi, data ostatniego meczu tak
+        # (G-data-3, przeglad Gemini 18.12).
+        if "date" in s.columns and "date" in n.columns and len(s) and len(n):
+            s_max = pd.to_datetime(s["date"], errors="coerce").max()
+            n_max = pd.to_datetime(n["date"], errors="coerce").max()
+            if pd.notna(s_max) and (pd.isna(n_max) or n_max < s_max):
+                problemy.append(f"{liga}: ostatni mecz {s_max.date()} -> "
+                                f"{n_max.date() if pd.notna(n_max) else 'brak'}")
 
         for kol in _KOLUMNY_PILNOWANE:
-            if kol not in s.columns or kol not in n.columns or not len(s) or not len(n):
+            if kol not in s.columns or not len(s) or not len(n):
+                continue
+            if kol not in n.columns:
+                # Kolumna zniknela u zrodla — to spadek pokrycia do 0%, nie "brak danych".
+                if s[kol].notna().any():
+                    problemy.append(f"{liga}: kolumna {kol} zniknela ze zbioru")
                 continue
             p_stare = float(s[kol].notna().mean())
             p_nowe = float(n[kol].notna().mean())

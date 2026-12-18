@@ -36,8 +36,9 @@ def _load_cache(home: str, away: str) -> dict | None:
         ts = datetime.fromisoformat(payload["timestamp"])
         if datetime.now() - ts < timedelta(hours=CACHE_TTL_HOURS):
             return payload["data"]
-    except (OSError, ValueError, KeyError):
-        pass
+    except (OSError, ValueError, KeyError) as e:
+        log.warning("context_scraper: uszkodzony cache %s (%s: %s) — licze od nowa",
+                    path.name, type(e).__name__, e)
     return None
 
 def get_match_context(home: str, away: str, league_slug: str = "") -> dict:
