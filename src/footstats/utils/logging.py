@@ -319,6 +319,17 @@ def bezpieczny_budget_use(endpoint: str,
         logger.info("Budzet AF zresetowany (nowy dzien: %s)", dzis)
         budzet = {"dzien": dzis, "uzyto": 0, "historia": []}
 
+    # Blokada PRZED inkrementacja: zablokowane (niewyslane) zapytanie nie moze
+    # nabijac licznika ani historii (G-utils-7, Gemini 18.12).
+    if budget_daily - budzet.get("uzyto", 0) - 1 < block_threshold:
+        pozostalo = budget_daily - budzet.get("uzyto", 0)
+        logger.critical("KRYTYCZNY brak budzetu AF: %d pozostalo! Blokuje zapytania.",
+                        pozostalo)
+        raise BladBudzetu(
+            f"Dzienny limit API-Football wyczerpany ({pozostalo}/{budget_daily} req). "
+            f"Poczekaj do polnocy lub zmniejsz czestotliwosc skanowania."
+        )
+
     budzet["uzyto"] = budzet.get("uzyto", 0) + 1
     historia = budzet.get("historia", [])
     historia.append({"ts": datetime.now().strftime("%H:%M:%S"), "endpoint": endpoint[:60]})
@@ -328,14 +339,6 @@ def bezpieczny_budget_use(endpoint: str,
     pozostalo = budget_daily - budzet["uzyto"]
     logger.info("Budzet AF: %d/%d uzyto | %d pozostalo | endpoint=%s",
                 budzet["uzyto"], budget_daily, pozostalo, endpoint[:40])
-
-    if pozostalo < block_threshold:
-        logger.critical("KRYTYCZNY brak budzetu AF: %d pozostalo! Blokuje zapytania.",
-                        pozostalo)
-        raise BladBudzetu(
-            f"Dzienny limit API-Football wyczerpany ({pozostalo}/{budget_daily} req). "
-            f"Poczekaj do polnocy lub zmniejsz czestotliwosc skanowania."
-        )
 
     if pozostalo < warn_threshold:
         logger.warning("Niski budzet AF: %d/%d pozostalo na dzis", pozostalo, budget_daily)
@@ -475,7 +478,8 @@ def raport_diagnostyczny() -> dict:
                 linie = f.readlines()
             raport["log"]["linie_total"] = len(linie)
             raport["log"]["ostatnie_5"] = [l.rstrip() for l in linie[-5:]]
-            bledy = [l for l in linie if " ERROR " in l or " CRITICAL " in l]
+            # Format pliku to "[ERROR   ]" / "[CRITICAL]" (G-utils-6, Gemini 18.12).
+            bledy = [l for l in linie if "[ERROR" in l or "[CRITICAL" in l]
             raport["log"]["bledy_total"] = len(bledy)
             raport["log"]["ostatnie_bledy"] = [l.rstrip() for l in bledy[-3:]]
         except (OSError, UnicodeDecodeError) as e:

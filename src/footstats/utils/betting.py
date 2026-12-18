@@ -156,6 +156,18 @@ def powod_nierozliczalny(actual_result) -> str | None:
     return None
 
 
+# Total goli meczu — zakotwiczony od poczatku do konca. Wszystko inne z OVER/UNDER
+# (rozne, kartki, druzyna z nazwy, "1X OVER 1.5") jest nierozliczalne: fail-closed
+# zamiast rozliczenia jako total goli (G-utils-2, przeglad Gemini 18.12).
+_RE_TOTAL_GOLI = re.compile(
+    rf"^(?:(?:GOLE|GOLI|GOALS?|TOTAL)\s+)?(OVER|UNDER)\s*\+?({_LICZBA})"
+    r"(?:\s+(?:GOLE|GOLI|GOALS?))?$"
+)
+# Sufiks pewnosci doklejany przez bet_builder: "(Szansa: 65%)".
+_SUFIKS_SZANSY = re.compile(r"\s*\(\s*SZANSA[^)]*\)\s*$")
+# Opis 1X2 w nawiasie bez liczb i bez kwalifikatorow zmieniajacych rynek.
+_KWALIFIKATOR_NIE_1X2 = re.compile(r"\d|DNB|DO ZERA|AWANS|HANDICAP|HCP|ZWROT")
+
 _PREFIKS_NIE_TOTAL = re.compile(
     r"^(1|2|X|GOSPODARZ|GOŚĆ|GOSC|GOŚCIE|GOSCIE|KARTKI|KARTKA|ROŻNE|ROZNE|RZUTY|"
     r"CORNERS?|CARDS?)\b"
@@ -245,7 +257,7 @@ def oblicz_tip_correct(ai_tip: str, actual_result,
 
     # Spróbuj sparsować wynik bramkowy
     home_g = away_g = None
-    if "-" in res and res not in ("1", "X", "2"):
+    if ("-" in res or "\u2013" in res) and res not in ("1", "X", "2"):
         # Usuń informacje o karnych lub dogrywce np. "2-1 (AET)"
         res_clean = re.sub(r"\(.*?\)", "", res).strip()
         parts = res_clean.replace("–", "-").split("-")
@@ -362,6 +374,10 @@ def oblicz_tip_correct(ai_tip: str, actual_result,
         if total_goals is None: return None
         try:
             val_match = re.search(f"({_LICZBA})", tip_bez_nawiasu)
+            if val_match and not _RE_TOTAL_GOLI.match(tip_bez_nawiasu):
+                log.warning("Typ %r ma OVER/UNDER, ale nie jest totalem goli meczu"
+                            " — noga zostaje NIEROZLICZONA", tip)
+                return None
             if not val_match:
                 # CICHY POWROT, ktorego audyt `except` nie widzi, bo to nie handler.
                 # Typ OVER/UNDER bez progu liczbowego generujemy MY — to blad po
@@ -392,7 +408,8 @@ def oblicz_tip_correct(ai_tip: str, actual_result,
 
     # Handicap europejski: "1 (-1.5)" / "2 (+1.5)" — wygrana po doliczeniu handicapu,
     # remis po korekcie = przegrana (wariant europejski, bez zwrotu).
-    hcp = re.match(r"^(1|2)\s*\(\s*([+-]?\d+(?:[.,]\d+)?)\s*\)$", tip)
+    tip_bez_szansy = _SUFIKS_SZANSY.sub("", tip)
+    hcp = re.match(r"^(1|2)\s*\(\s*([+-]?\d+(?:[.,]\d+)?)\s*\)$", tip_bez_szansy)
     if hcp:
         if home_g is None or away_g is None:
             return None
@@ -445,8 +462,9 @@ def oblicz_tip_correct(ai_tip: str, actual_result,
     # formatach z nawiasem (m.in. handicap europejski "1 (-1.5)" wyzej) — dzieki
     # temu regula jest wazka i nie przechwytuje niczego, co juz ma wlasna,
     # bardziej szczegolowa obsluge.
-    opisowy = re.match(r"^([1X2])\s*\(.*\)$", tip)
-    if opisowy:
+    opisowy = re.match(r"^([1X2])\s*\((.*)\)$", tip_bez_szansy) or (
+        re.match(r"^([1X2])()$", tip_bez_szansy) if tip_bez_szansy != tip else None)
+    if opisowy and not _KWALIFIKATOR_NIE_1X2.search(opisowy.group(2)):
         return 1 if match_result == opisowy.group(1) else 0
 
     return None

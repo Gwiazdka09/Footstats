@@ -14,10 +14,13 @@ Użycie:
 from __future__ import annotations
 
 import json
+import logging
 import re
 import unicodedata
 from functools import lru_cache
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 # Ścieżka do pliku mappingów (data/team_mappings.json względem katalogu projektu)
 _MAPPINGS_PATH = Path(__file__).parents[3] / "data" / "team_mappings.json"
@@ -370,14 +373,19 @@ def _load_mappings() -> dict[str, str]:
         _strip_diacritics(k).lower(): v.lower()
         for k, v in _DEFAULT_MAPPINGS.items()
     }
-    _seed_mappings_file()
+    try:
+        _seed_mappings_file()
+    except OSError as e:
+        log.warning("team_mappings.json: nie da sie utworzyc (%s) — jade na"
+                    " aliasach domyslnych z pamieci", e)
     try:
         data = json.loads(_MAPPINGS_PATH.read_text(encoding="utf-8"))
         scalone.update({
             _strip_diacritics(k).lower(): v.lower() for k, v in data.items()
         })
-    except (json.JSONDecodeError, OSError, AttributeError):
-        pass
+    except (json.JSONDecodeError, OSError, AttributeError) as e:
+        log.warning("team_mappings.json nieczytelny (%s: %s) — tylko aliasy domyslne",
+                    type(e).__name__, e)
     return scalone
 
 
@@ -422,6 +430,7 @@ def normalize_team_name(name: str, use_mappings: bool = True) -> str:
 
     # Krok 4: Tokenizuj + usuń prefiksy/sufiksy
     tokens = [t for t in cleaned.split() if t]
+    pelna = " ".join(tokens)
     tokens = _remove_prefixes_suffixes(tokens)
 
     result = " ".join(tokens)
@@ -431,6 +440,10 @@ def normalize_team_name(name: str, use_mappings: bool = True) -> str:
         mappings = _load_mappings()
         if result in mappings:
             result = mappings[result]
+        elif pelna in mappings:
+            # Fallback: alias pelnej nazwy, gdy zdjecie prefiksu go zgubilo
+            # ("TPS Turku" -> "turku"; G-utils-1, przeglad Gemini 18.12).
+            result = mappings[pelna]
 
     return result
 
