@@ -75,3 +75,60 @@ def test_rozszczepienie_wielkosc_liter_przy_zachodzacych_zakresach():
     })
     wynik = wykryj_rozszczepienia(dane)
     assert {"liga": "ARG", "stara": "Colon Santa FE", "nowa": "Colon Santa Fe"} in wynik
+
+
+# Sourcery #149: blokada konta w HTTP 200 "errors" zatrzaskuje bramke api-sports.
+def test_statystyki_errors_blokady_zglaszaja_bramce(monkeypatch):
+    from footstats.core import apisports_gate
+    from footstats.scrapers import results_updater as ru
+    zgloszone = []
+    monkeypatch.setattr(apisports_gate, "zglos_odpowiedz", lambda d: zgloszone.append(d))
+
+    class _R:
+        headers = {}
+        def raise_for_status(self): pass
+        def json(self): return {"errors": {"access": "Your account is suspended"}}
+
+    monkeypatch.setattr(ru.requests, "get", lambda *a, **k: _R())
+    ru._fetch_statystyki_surowe("klucz", 1)
+    assert zgloszone and zgloszone[0]["errors"]
+
+
+# Sourcery #149: nieudana odpowiedz z limitem <= rezerwy tez zatrzymuje backfill.
+def test_backfill_rezerwa_takze_po_nieudanym_zapytaniu(tmp_path):
+    from footstats.data import af_backfill as ab
+    pary = [ab.Para(date=pd.Timestamp("2026-08-01") + pd.Timedelta(days=i),
+                    league="L", home=f"D{i}", away=f"G{i}", af_fixture_id=10 + i,
+                    af_home=f"D{i}", af_away=f"G{i}") for i in range(5)]
+    wynik = ab.backfill(pary, pobierz=lambda k, f: (None, ab.REZERWA_POTOKU - 1),
+                        api_key="k", sciezka=tmp_path / "a.parquet", budzet=100)
+    assert wynik["powod_stopu"] == "rezerwa_potoku"
+    assert wynik["pobrane"] == 1
+
+
+# Sourcery #149: cache o nieoczekiwanym ksztalcie nie wywraca odczytu.
+def test_context_cache_zly_ksztalt(monkeypatch, tmp_path):
+    from footstats.data import context_scraper as cs
+    plik = tmp_path / "c.json"
+    plik.write_text('{"timestamp": null}', encoding="utf-8")
+    monkeypatch.setattr(cs, "_get_cache_path", lambda h, a: plik)
+    assert cs._load_cache("A", "B") is None
+
+
+# Sourcery #149: pusty wiersz pod nowa nazwa nie wypycha przemianowanego wiersza ze statystykami.
+def test_scal_statystyki_pusty_dubel_nie_wypycha_danych(monkeypatch):
+    from footstats.data import af_stats, rozszczepienia
+    baza = {"date": "2024-01-01", "league": "ARG", "away": "Boca", "xg_home": None,
+            "xg_away": None, "af_fixture_id": 1, "status": "ok", "pobrano": "2024-01-02"}
+    af = pd.DataFrame([
+        {**baza, "home": "Colon Santa FE", "hs": 10, "as_": 5, "hst": 4, "ast": 2},
+        {**baza, "home": "Colon Santa Fe", "hs": None, "as_": None, "hst": None,
+         "ast": None, "status": "brak_statystyk"},
+    ])
+    monkeypatch.setattr(af_stats, "wczytaj_af_stats", lambda *a, **k: af)
+    monkeypatch.setattr(rozszczepienia, "wczytaj_mape",
+                        lambda: {("ARG", "Colon Santa FE"): "Colon Santa Fe"})
+    df = pd.DataFrame([{"date": pd.Timestamp("2024-01-01"), "league": "ARG",
+                        "home": "Colon Santa Fe", "away": "Boca",
+                        "hs": None, "as_": None, "hst": None, "ast": None}])
+    assert af_stats.scal_statystyki(df).loc[0, "hst"] == 4

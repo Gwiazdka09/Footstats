@@ -175,10 +175,14 @@ def scal_statystyki(
         # wiersz, ktory JUZ mial nowa nazwe. Duplikaty niezwiazane z mapa dalej
         # zglasza kontrola ponizej.
         przemianowane = (af["home"] != przed["home"]) | (af["away"] != przed["away"])
+        # Najpierw odrzucamy puste wiersze — inaczej pusty wiersz pod nowa nazwa
+        # wypchnalby przemianowany wiersz, ktory jako jedyny ma statystyki.
+        z_danymi = af[obecne].notna().any(axis=1)
+        af, przemianowane = af[z_danymi], przemianowane[z_danymi]
         if przemianowane.any():
-            k = _klucz_ramki(af)
-            dubel = k.duplicated(keep=False)
-            af = af[~(przemianowane & dubel)]
+            k = _klucz_ramki(af).astype(str).agg("|".join, axis=1)
+            ma_oryginal = (~przemianowane).groupby(k).transform("any")
+            af = af[~(przemianowane & ma_oryginal)]
     prawa = af.dropna(subset=obecne, how="all")
     if prawa.empty:
         return df

@@ -514,6 +514,11 @@ def backfill(
                 if bledy_pod_rzad >= MAKS_BLEDOW_POD_RZAD:
                     podsumowanie["powod_stopu"] = "bledy_pobrania"
                     break
+                # Nieudana odpowiedz tez niesie naglowek limitu — rezerwa potoku
+                # obowiazuje niezaleznie od wyniku zapytania.
+                if pozostalo is not None and pozostalo <= REZERWA_POTOKU:
+                    podsumowanie["powod_stopu"] = "rezerwa_potoku"
+                    break
                 continue
 
             # Licznik serii osobno — suma w raporcie nie moze sie zerowac (G-data-5).

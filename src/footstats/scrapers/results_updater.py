@@ -314,6 +314,10 @@ def _fetch_statystyki_surowe(api_key: str, fixture_id: int) -> tuple[dict | None
             # trwaly slad brak_statystyk (G-data-1, przeglad Gemini 18.12).
             log.warning("Match stats (id=%s): API zwrocilo bledy %s",
                         fixture_id, dane.get("errors"))
+            # Blokada konta przychodzi wlasnie tym kanalem — bramka musi ja
+            # zobaczyc, inaczej backfill dalej bije z zawieszonego konta.
+            from footstats.core.apisports_gate import zglos_odpowiedz
+            zglos_odpowiedz(dane)
             return None, pozostalo
         for team_stat in dane.get("response", []):
             t_name = team_stat.get("team", {}).get("name", "?")
