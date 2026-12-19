@@ -237,7 +237,8 @@ def dopasuj_do_predykcji(tickets: list[dict], predykcje: list[dict]) -> list[dic
         if not ticket:
             continue
 
-        pred = w.get("pred") or w
+        # Bzzoiro v2 trzyma lambdy pod "pred_ml"; potok podaje płaski słownik.
+        pred = w.get("pred_ml") or w.get("pred") or w
         lh = pred.get("expected_home_goals")
         la = pred.get("expected_away_goals")
 
