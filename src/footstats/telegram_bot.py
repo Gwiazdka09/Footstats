@@ -20,7 +20,7 @@ import json
 import logging
 import os
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 import requests
 from dotenv import load_dotenv
@@ -44,7 +44,7 @@ def _allowed_chat() -> str:
 
 
 def _get_updates(offset: int | None = None) -> list[dict]:
-    params: dict = {"timeout": POLL_TIMEOUT, "allowed_updates": ["message"]}
+    params: dict = {"timeout": POLL_TIMEOUT, "allowed_updates": json.dumps(["message"])}
     if offset is not None:
         params["offset"] = offset
     try:
@@ -180,7 +180,8 @@ def _cmd_start(chat_id: str, nonce: str) -> str:
         return "Użycie: /start <nonce> — kod wygenerowany w panelu FootStats (Ustawienia → Telegram)."
     try:
         from footstats.utils.db import connect
-        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        # UTC jak w `api/auth.py` — API (Cloud Run) i bot (lokalnie) mają różne strefy.
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         with connect() as conn:
             row = conn.execute(
                 "SELECT id, username FROM users"
