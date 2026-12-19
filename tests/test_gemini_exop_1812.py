@@ -22,8 +22,10 @@ def test_settlement_cli_przekazuje_dry_run(monkeypatch):
     from footstats.core import coupon_settlement as cs
     wolane = []
     monkeypatch.setattr(cs, "settle_active_coupons", lambda **kw: wolane.append(kw))
-    cs._main(["--dry-run", "--days-back", "5"])
-    assert wolane == [{"days_back": 5, "dry_run": True, "verbose": True}]
+    cs._main(["--dry-run"])
+    assert wolane == [{"dry_run": True, "verbose": True}]
+    with pytest.raises(SystemExit):
+        cs._main(["--days-back", "5"])  # opcja bez efektu usunieta (Sourcery #150)
 
 
 def test_bankroll_help_bez_ddl():

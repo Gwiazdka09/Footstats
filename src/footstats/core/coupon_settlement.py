@@ -1209,11 +1209,12 @@ def _main(argv: list[str] | None = None) -> None:
     import argparse
 
     parser = argparse.ArgumentParser(description="Rozliczanie aktywnych kuponow.")
-    parser.add_argument("--days-back", type=int, default=3)
+    # Bez --days-back: settle_active_coupons liczy okno per kupon i ignoruje
+    # days_back — opcja udawalaby filtr, ktorego nie ma.
     parser.add_argument("--dry-run", action="store_true", help="bez zapisu do bazy")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
-    settle_active_coupons(days_back=args.days_back, dry_run=args.dry_run, verbose=True)
+    settle_active_coupons(dry_run=args.dry_run, verbose=True)
 
 
 if __name__ == "__main__":
