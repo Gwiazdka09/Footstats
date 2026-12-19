@@ -907,3 +907,189 @@ Pliki nieprzeczytane: brak (`src/footstats/data/__init__.py` ma 0 linii).
 - Pomysł: Po weryfikacji ewentualnych wywołań w repo usunąć niezaimplementowaną zaślepkę `context_scraper.py` (zamiast utrzymywać kod zapisujący puste pliki JSON na dysku) oraz usunąć lub przenieść poza `historical_loader.py` ~230 linii kodu `soccerdata`/FBref (`_download_fbref_one`, `_try_fbref_shooting`, `merge_xg_into_dataset`), który dubluje xG z `af_stats.parquet` i zawiera kilka usterek (`G-data-6`, `G-data-7`).
 - Zysk: Usuwa ponad 300 linii martwego/wadliwego kodu dającego fałszywe wrażenie działającego wzbogacania kontekstem i xG, zmniejsza liczbę plików cache na dysku oraz upraszcza utrzymanie `historical_loader.py`. Mierzalne redukcją kodu przy zachowaniu zielonego zestawu testów i niezmienionego `full_dataset.parquet`.
 - Koszt/ryzyko: mały — ścieżka produkcyjna (`download_all()` bez `include_xg=True`) nie używa FBref; jedyny warunek to sprawdzenie importów `get_match_context` i `download_fbref_xg` w pozostałych modułach.
+
+## export (2026-12-18)
+
+Przejrzane pliki: `src/footstats/export/pdf.py` (188 linii), `src/footstats/export/pdf_font.py` (45 linii), `src/footstats/export/tables.py` (256 linii).
+Pliki nieprzeczytane: brak (`src/footstats/export/__init__.py` ma 0 linii).
+
+### G-export-1 · `pdf.py` czyta nieistniejące klucze `zemsta_g`/`zemsta_a` zamiast `h2h_g`/`h2h_a`
+- Status: NAPRAWIONE — PR #150 (klucze `h2h_g`/`h2h_a`/`fortress_g`)
+- Miejsce: `src/footstats/export/pdf.py:60-61` (oraz `:143-144`)
+- Kod:
+  ```python
+  ikony = (w.get("heur_g",{}).get("ikony","") + w.get("heur_a",{}).get("ikony","") +
+           w.get("zemsta_g",{}).get("ikona","") + w.get("zemsta_a",{}).get("ikona",""))
+  ```
+- Problem: `predict_match()` (`src/footstats/core/poisson.py:599-632`) zwraca klucze `"h2h_g"`, `"h2h_a"` i `"fortress_g"`, natomiast nigdy nie zwraca `"zemsta_g"` ani `"zemsta_a"` (poprawne klucze czyta `tables.py:88-90` i `confidence.py:54`). W efekcie ikony H2H (Patent/Zemsta) oraz Fortress nigdy nie trafiają do kolumny „Czynniki” w tabeli zbiorczej PDF, a pętla `:143-144` (`w.get("zemsta_g", {})` / `w.get("zemsta_a", {})`) jest całkowicie martwym kodem.
+- Pewność: wysoka
+
+### G-export-2 · Brak escapowania znaków XML w `Paragraph()` — nazwy drużyn z `&` wywracają eksport PDF
+- Status: NAPRAWIONE — PR #150 (`_pdf_xml()` dla każdego `Paragraph` w `pdf.py` i `weekly_picks.py`)
+- Miejsce: `src/footstats/export/pdf.py:101-104` (oraz `:47-50`, `:140`, `:153`; `src/footstats/export/pdf_font.py:36-45`)
+- Kod:
+  ```python
+  blok.append(Paragraph(_pdf(
+      f"{_s(m.get('data','-'))}  |  {g}  vs  {a}"
+      + (f"  {etykieta_pdf}" if etykieta_pdf else "")
+  ), s_h2))
+  ```
+- Problem: `reportlab.platypus.Paragraph` parsuje treść jako markup XML (`ParaParser`), a `_pdf()` (`pdf_font.py:36-45`) jedynie transliteruje polskie znaki (przy `FONT_OK=False`) i nie escapuje `&`, `<` ani `>`. Dowolna realna nazwa drużyny lub ligi ze znakiem `&` (np. `Brighton & Hove Albion` z Premier League) przekazana do nagłówka meczu (`:101-104`) lub komentarza analityka (`:140`) rzuca wyjątek parsera XML w ReportLab i przerywa generowanie całego raportu PDF.
+- Pewność: wysoka
+
+### G-export-3 · Zepsuty markup Rich w `wyswietl_predykcje` (dosłowne tagi w `Text.append` i niedomknięty tag w tabeli)
+- Status: NAPRAWIONE — PR #150
+- Miejsce: `src/footstats/export/tables.py:115` oraz `:173`
+- Kod:
+  ```python
+  nt.append(f"\n  Pewnosc modelu: [{kp}]{pewnosc}%[/{kp}]  \n")
+  # :173
+  (f"Pewnosc modelu [{kp}]",  f"[{kp}]{pewnosc}%[/{kp}]"),
+  ```
+- Problem: (1) `nt` (`:92`) jest obiektem `rich.text.Text`; `Text.append()` nie parsuje znaczników Rich (wymaga parametru `style=...` lub `Text.from_markup`), więc w panelu nagłówka wypisuje na ekranie surowe `[bold green]80%[/bold green]`. (2) W wierszu tabeli `:173` (gdzie Rich parsuje markup) w lewej kolumnie etykiety został otwarty i nigdy niedomknięty znacznik `[{kp}]` (`"Pewnosc modelu [bold green]"`).
+- Pewność: wysoka
+
+### G-export-4 · Nieskończona pętla w `wybierz_druzyny()` gdy `df_mecze` ma mniej niż 2 drużyny
+- Status: ODŁOŻONE — interaktywne CLI `wybierz_druzyny`, nieużywane w potoku
+- Miejsce: `src/footstats/export/tables.py:226`, `:239-244` oraz `:246-251`
+- Kod:
+  ```python
+  while True:
+      try:
+          nr = int(Prompt.ask(f"[bold yellow]Nr GOSCI[/bold yellow] (nie {g})"))
+          if 1 <= nr <= len(druzyny) and druzyny[nr-1] != g: break
+  ```
+- Problem: Funkcja nie sprawdza `len(druzyny) < 2` przed wejściem w pętle `while True`. Dla pustego `df_mecze` (`len(druzyny) == 0`) warunek `1 <= nr <= 0` w `:242` jest niespełnialny; dla 1 drużyny warunek `druzyny[nr-1] != g` w `:249` jest niespełnialny — bez opcji wyjścia użytkownik zostaje uwięziony w nieskończonej pętli aż do `Ctrl+C`.
+- Pewność: wysoka
+
+### P-export-1 · Bezpieczny helper `_pdf()` (escape XML + prekompilowana transliteracja + logowanie błędów czcionki)
+- Status: PRZYJĘTY CZĘŚCIOWO — PR #150 (escape XML); logowanie fontu i prekompilacja ODŁOŻONE
+- Miejsce: `src/footstats/export/pdf_font.py:21-45`
+- Pomysł: (1) Rozdzielić escapowanie tekstu do `Paragraph` (`xml.sax.saxutils.escape`) od zwykłych komórek `RLTable` (gdzie ReportLab nie parsuje XML). (2) Zastąpić martwy no-op `str.maketrans("acelnoszz ACELNOSZZ", "acelnoszz ACELNOSZZ")` (`:39-42`) jedną stałą tablicą transliteracji wyliczaną na poziomie modułu zamiast przy każdym wywołaniu. (3) Zalogować błąd zamiast `except Exception: pass` (`:30-31`) i opcjonalnie rejestrować `DejaVuSans-Bold.ttf` dla `PDF_FONT_BOLD` (dziś `:27` ustawia oba na ten sam niepogrubiony krój).
+- Zysk: Usuwa crashe PDF na nazwach z `&`/`<`/`>` (`G-export-2`), likwiduje cichą awarię ładowania fontu i zbędne alokacje tablic transliteracji przy budowie dużych tabel. Weryfikowalne testem jednostkowym z drużyną `"Brighton & Hove Albion"` i `FONT_OK=False`.
+- Koszt/ryzyko: mały — zmiana lokalna w `pdf_font.py` i wywołaniach `Paragraph` w `pdf.py`.
+
+### P-export-2 · Jedno źródło prawdy dla listy czynników/ikon meczu współdzielone między `pdf.py` i `tables.py`
+- Status: ODŁOŻONY
+- Miejsce: `src/footstats/export/pdf.py:60-62` oraz `src/footstats/export/tables.py:86-90`
+- Pomysł: Wydzielić małą funkcję pomocniczą (np. `zbierz_ikony_czynnikow(w: dict) -> str`) korzystającą z aktualnych kluczy `predict_match()` (`heur_g`, `heur_a`, `h2h_g`, `h2h_a`, `fortress_g`) i użyć jej zarówno w `pdf.py`, jak i `tables.py`.
+- Zysk: Eliminuje rozjazd kluczy między widokiem konsolowym a raportem PDF (`G-export-1`) i zapobiega przyszłym regresjom przy zmianie słownika z `poisson.py`.
+- Koszt/ryzyko: mały — kilkanaście linii czystego refaktoru bez zmian w modelu ani API.
+
+
+## operator (2026-12-18)
+
+Przejrzane pliki: `src/footstats/operator/__init__.py` (12 linii), `src/footstats/operator/manifest.py` (186 linii), `src/footstats/operator/report.py` (64 linii), `src/footstats/operator/review.py` (89 linii), `src/footstats/operator/runner.py` (142 linii), `src/footstats/operator/smoke_api.py` (171 linii), `src/footstats/operator/workflow.py` (204 linii).
+Pliki nieprzeczytane: brak.
+
+### G-operator-1 · Smoke test `coupon_settlement.help` (`--help`) realnie uruchamia rozliczanie kuponów na produkcji (`dry_run=False`)
+- Status: NAPRAWIONE — PR #150 (argparse w `coupon_settlement`/`bankroll`, `--help` kończy przed DB)
+- Miejsce: `src/footstats/operator/manifest.py:106-111` oraz `:127-132` (cele: `src/footstats/core/coupon_settlement.py:1206-1209`, `src/footstats/core/bankroll.py:280-287`)
+- Kod:
+  ```python
+  Capability(
+      id="coupon_settlement.help",
+      label="coupon_settlement --help",
+      category="pipeline",
+      cmd=_root_cmds("footstats.core.coupon_settlement", "--help"),
+      timeout_s=60,
+  ),
+  ```
+- Problem: `src/footstats/core/coupon_settlement.py:1206-1209` nie parsuje argumentów CLI (`argparse`/`sys.argv`) i bezwarunkowo wywołuje `settle_active_coupons(days_back=3, dry_run=False, verbose=True)`. Uruchomienie rzekomo bezinwazyjnego smoke testu `--help` przez `OperatorWorkflow.run_smoke()` faktycznie odpytuje zewnętrzne API i zapisuje rozliczenia kuponów oraz zmiany `bankroll_state`/`bankroll_history` w produkcyjnej bazie. Analogicznie `bankroll.help` (`manifest.py:127-132`) uruchamia `bankroll.py:280-287`, który ignoruje `--help`, wykonuje DDL `init_bankroll_tables()` i odpytuje bazę.
+- Pewność: wysoka
+
+### G-operator-2 · `smoke_api.py` porównuje `FOOTSTATS_PASSWORD` z hashem `SMOKE_TEST_PASS`, woła login nawet dla `/health` i potrafi zablokować konto `id=1` w bazie
+- Status: NAPRAWIONE — PR #150
+- Miejsce: `src/footstats/operator/smoke_api.py:21-27`, `:30-41`, `:58-65`, `:75-83` (cele: `src/footstats/api/auth.py:82-86`, `:250`, `:271-273`, `:416`)
+- Kod:
+  ```python
+  if _TEST_HASH is None:
+      _TEST_HASH = bcrypt.hashpw(os.getenv("SMOKE_TEST_PASS", "changeme").encode(), bcrypt.gensalt()).decode()
+  ...
+  password = os.getenv("FOOTSTATS_PASSWORD")
+  if not password:
+      raise RuntimeError("FOOTSTATS_PASSWORD env var not set")
+  r = client.post("/api/auth/login", json={"username": user, "password": password})
+  ```
+- Problem: (1) `_patch_auth_for_tests()` (`:30-41`) na stałe (bez przywracania) nadpisuje `auth.get_user_by_username` atrapą zwracającą hash z `SMOKE_TEST_PASS` (domyślnie `"changeme"`), a `_login()` (`:58-61`) wysyła `FOOTSTATS_PASSWORD` — gdy hasła nie są identyczne, każdy login kończy się `401`. (2) Nieudane logowanie w `api/auth.py:272` zapisuje `failed_attempts` do prawdziwej bazy dla `id=1`, a ponieważ `_token_cache` nigdy nie jest odczytywane (`:64`) i `_headers(client)` leci na początku każdego z 8 checków (w tym przed `/health` w `:76`, oraz dwukrotnie w `check == "login"` w `:76,:82`), jeden przebieg `run_smoke()` wysyła 9 prób logowania — przekraczając próg blokady konta (`BLOKADA_PROG = 5`, `auth.py:149`) i wyczerpując limit `@limiter.limit("10/minute")` (`auth.py:250`). (3) Jeśli `JWT_SECRET` i `SMOKE_JWT_SECRET` są puste, `:21` ustawia `JWT_SECRET=""`, co wywala `_secret()` (`auth.py:84-85`), a sztywne `id=1` bez `token_version` z bazy psuje `_sprawdz_wersje()` (`auth.py:416`), gdy konto `id=1` ma `token_version > 0`.
+- Pewność: wysoka
+
+### G-operator-3 · `api.coupon_place_dry` wysyła `"match_date": "2099-01-01"` i zawsze odpada z HTTP 422
+- Status: NAPRAWIONE — PR #150 (jutrzejsza data)
+- Miejsce: `src/footstats/operator/smoke_api.py:142-148` (cel: `src/footstats/api/routes/coupons.py:244-259`, `:592`)
+- Kod:
+  ```python
+  "match_date": "2099-01-01",
+  "validate_only": True,
+  ...
+  ok = (r.status_code == 200 and r.json().get("validated") is True) or r.status_code == 400
+  ```
+- Problem: `place_coupon()` (`api/routes/coupons.py:592`) przed obsługą `validate_only` waliduje `match_date` przez `_data_nogi()` (`:244-259`), która odrzuca daty dalsze niż `_MAX_DNI_DO_MECZU` (14 dni) kodem `422` (`_blad_liczb`, `:205-207`). Data `"2099-01-01"` zawsze zwraca `422`, podczas gdy `:148` akceptuje wyłącznie `200` lub `400` — test `api.coupon_place_dry` jest stale czerwony.
+- Pewność: wysoka
+
+### G-operator-4 · `workflow.run_pipeline()` omija `_komenda()` i `_env_z_pythonpath()` z `runner.py`
+- Status: NAPRAWIONE — PR #150
+- Miejsce: `src/footstats/operator/workflow.py:98-122` (por. `src/footstats/operator/runner.py:42-70`)
+- Kod:
+  ```python
+  cmd = ["python", "-m", "footstats.daily_agent", "--faza", "draft", ...]
+  ...
+  proc = subprocess.run(
+      cmd, cwd=str(PROJECT_ROOT), capture_output=True, text=True, timeout=3600,
+  )
+  ```
+- Problem: `runner.py:42-70` specjalnie naprawia uruchamianie podprocesów przez podmianę `"python"` na `sys.executable` (`_komenda`) i wstrzyknięcie `PROJECT_ROOT / "src"` do `PYTHONPATH` (`_env_z_pythonpath`), ponieważ bez tego podproces poza Dockerem startuje w systemowym Pythonie bez pakietów venva albo pada z `No module named 'footstats'` (a na Linuxie bez aliasu `python` rzuca nieobsłużone tu `FileNotFoundError`). `run_pipeline()` nie używa `run_capability()` ani tych helperów; dodatkowo gałąź `TimeoutExpired` (`:137-140`) pomija `_save_state()` i `_notify()`.
+- Pewność: wysoka
+
+### G-operator-5 · `review_coupons()` wyrzuca pobrany kontekst meczu, gubi polskie klucze nóg i dopisuje błędy Groqa do `coupons.groq_reasoning` w bazie
+- Status: CZĘŚCIOWO — PR #150 (polskie klucze nóg, `ai_ok`, dedupe zapisu); przekazanie kontekstu do LLM ODŁOŻONE — zmienia wejście LLM
+- Miejsce: `src/footstats/operator/review.py:47-61` oraz `src/footstats/operator/workflow.py:152-158`
+- Kod:
+  ```python
+  ctx = get_match_context(home, away, liga)
+  contexts.append({"home": home, "away": away, "context": ctx})
+  ...
+  try:
+      ai_text = ai_sprawdz_kupon(picks, stawka=stake)
+  except Exception as exc:  # noqa: BLE001 — AI SDK raises varied error types
+      ai_text = f"Groq error: {exc}"
+  ```
+- Problem: (1) Pętla `:46-55` pobiera kontekst dla każdej nogi przez `get_match_context()`, ale nigdy nie przekazuje go do `ai_sprawdz_kupon(picks, stawka=stake)` (która nawet nie przyjmuje parametru kontekstu, `ai/analyzer.py:996`). (2) W przeciwieństwie do `_picks_text()` (`review.py:25-26`), linie `:47-48` czytają wyłącznie `leg.get("home")`/`leg.get("away")` bez fallbacku na `gospodarz`/`goscie`. (3) Przy błędzie Groqa (`:60-61`) `ai_text` zawiera komunikat błędu `"Groq error: ..."`, a `workflow.py:152-158` bez żadnego sprawdzenia statusu zapisuje go przez `append_review_to_coupon()` do kolumny `coupons.groq_reasoning` w bazie (i dokleja kolejny blok przy każdym kolejnym uruchomieniu bez deduplikacji).
+- Pewność: wysoka
+
+### G-operator-6 · `run_full()` ignoruje flagę `Capability.critical` z `manifest.py` i uruchamia `preflight_footstats.py` dwukrotnie
+- Status: NAPRAWIONE — PR #150
+- Miejsce: `src/footstats/operator/workflow.py:176-189` (por. `src/footstats/operator/manifest.py:45-67`, `:91-97`, `:141-155`)
+- Kod:
+  ```python
+  critical_fail = any(
+      not r.ok
+      for r in smoke_results
+      if r.capability_id
+      in ("preflight", "api.health", "api.login_admin", "pytest.gate")
+  )
+  ```
+- Problem: `manifest.py` oznacza `critical=True` na 9 zdolnościach (m.in. `api.matches_today`, `api.matches_analyze`, `api.coupon_kelly`, `daily_agent.help`, `scripts.backup_db`, `scripts.preflight`), ale pole `critical` nie jest nigdzie odczytywane — `workflow.py:187-188` używa osobnej, ręcznie wpisanej listy 4 ID. W efekcie awaria `daily_agent.help`, `scripts.backup_db` czy krytycznych endpointów analizy nie zatrzymuje uruchomienia `run_pipeline()` ani `run_review()`. Dodatkowo `run_full()` uruchamia `scripts/preflight_footstats.py` w `:176`, a zaraz potem drugi raz wewnątrz `run_smoke()` (`manifest.py:149-155`).
+- Pewność: wysoka
+
+### P-operator-1 · Gwarancja read-only w `run_smoke()` (dodanie `argparse` w `coupon_settlement.py`/`bankroll.py` lub test importu zamiast `--help`)
+- Status: PRZYJĘTY — PR #150 (argparse)
+- Miejsce: `src/footstats/operator/manifest.py:106-139`
+- Pomysł: Dodać obsługę `--help` (`argparse`) w `coupon_settlement.py` i `bankroll.py` albo zamienić wpisy `*.help` dla modułów bez CLI na bezinwazyjną komendę importu/walidacji sygnatur (`python -c "import ..."`), a `scripts.backup_db` wyłączyć z domyślnego smoke albo wywoływać z flagą `--dry-run`.
+- Zysk: `run_smoke()` staje się naprawdę idempotentne i bezpieczne przy ustawionym produkcyjnym `DATABASE_URL` — eliminuje ryzyko niezamierzonego rozliczenia kuponów i modyfikacji bankrollu podczas testu dymnego (`G-operator-1`). Weryfikowalne testem sprawdzającym brak zapytań `INSERT`/`UPDATE` podczas `run_smoke()`.
+- Koszt/ryzyko: mały — kilka linii w `manifest.py` i w blokach `if __name__ == "__main__":`.
+
+### P-operator-2 · Czysta sesja i realny cache tokenu w `smoke_api.py` bez mutowania `api.auth`
+- Status: PRZYJĘTY — PR #150
+- Miejsce: `src/footstats/operator/smoke_api.py:19-160`
+- Pomysł: (1) Usunąć globalny monkeypatch `auth_mod.get_user_by_username = fake_get` (albo przywracać go w `finally` i hashować hasło używane w `_login`, bez uderzania w prawdziwą bazę przy błędzie). (2) Pominąć `_headers()` dla `check == "health"`, a w pozostałych checkach faktycznie reużywać `_token_cache` (1 login na sesję zamiast 9). (3) Dla `coupon_place_validate` generować datę dynamicznie (`(date.today() + timedelta(days=1)).isoformat()`) zamiast sztywnego `"2099-01-01"`.
+- Zysk: Naprawia `G-operator-2` i `G-operator-3`, eliminuje ryzyko blokady konta admina oraz `429` z rate-limitera na `/api/auth/login`. Mierzalne zielonym przebiegiem wszystkich 8 checków `api.*`.
+- Koszt/ryzyko: mały — zamknięta refaktoryzacja w jednym pliku `smoke_api.py`.
+
+### P-operator-3 · Jedna ścieżka uruchamiania podprocesów i jedno źródło prawdy dla `critical` w `workflow.py`
+- Status: PRZYJĘTY — PR #150
+- Miejsce: `src/footstats/operator/workflow.py:91-200`
+- Pomysł: (1) Uruchamiać `daily_agent` w `run_pipeline()` przez `run_capability()` (lub współdzielone `_komenda()` + `_env_z_pythonpath()` z `runner.py`), z zapisem stanu i powiadomieniem również przy timeout/błędzie. (2) Budować zbiór `critical_ids` w `run_full()` dynamicznie z `[c.id for c in CAPABILITIES if c.critical]` (+ `"preflight"`) i usunąć zduplikowane uruchamianie `scripts.preflight`.
+- Zysk: Usuwa rozjazd środowiskowy między `runner.py` a `workflow.py` (`G-operator-4`) oraz martwe flagi `critical=True` w `manifest.py` (`G-operator-6`).
+- Koszt/ryzyko: mały — upraszcza `workflow.py` i usuwa duplikację kodu bez zmian kontraktu raportu.
+

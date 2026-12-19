@@ -11,10 +11,16 @@ from pathlib import Path
 from typing import Any
 
 from footstats.config import OPERATOR_STAWKA_A, OPERATOR_STAWKA_B
-from footstats.operator.manifest import Capability, iter_runnable
+from footstats.operator.manifest import CAPABILITIES, Capability, iter_runnable
 from footstats.operator.report import write_report
 from footstats.operator.review import append_review_to_coupon, review_coupons
-from footstats.operator.runner import PROJECT_ROOT, RunResult, run_capability
+from footstats.operator.runner import (
+    PROJECT_ROOT,
+    RunResult,
+    _env_z_pythonpath,
+    _komenda,
+    run_capability,
+)
 from footstats.operator.smoke_api import run_api_check
 from footstats.utils.admin_user import resolve_admin_user_id
 
@@ -67,9 +73,11 @@ class OperatorWorkflow:
         )
         return run_capability(cap)
 
-    def run_smoke(self) -> list[RunResult]:
+    def run_smoke(self, pomin: frozenset[str] = frozenset()) -> list[RunResult]:
         results: list[RunResult] = []
         for cap in iter_runnable():
+            if cap.id in pomin:
+                continue
             if cap.api_check:
                 results.append(run_api_check(cap.api_check, cap.id, cap.timeout_s))
             elif cap.cmd:
@@ -113,9 +121,11 @@ class OperatorWorkflow:
         self._notify(f"Operator: start daily_agent draft (user_id={self.user_id})")
         t0 = time.monotonic()
         try:
+            # Ten sam interpreter i PYTHONPATH co run_capability (G-operator-4).
             proc = subprocess.run(
-                cmd,
+                _komenda(cmd),
                 cwd=str(PROJECT_ROOT),
+                env=_env_z_pythonpath(None),
                 capture_output=True,
                 text=True,
                 timeout=3600,
@@ -135,6 +145,8 @@ class OperatorWorkflow:
                 self._notify(f"Operator: daily_agent FAIL exit={proc.returncode}")
             return RunResult("pipeline", ok, proc.returncode, duration, tail_out, tail_err)
         except subprocess.TimeoutExpired:
+            self._save_state("pipeline", {"ok": False, "exit_code": -9})
+            self._notify("Operator: daily_agent TIMEOUT 3600s")
             return RunResult(
                 "pipeline", False, -9, 3600.0, "", "Timeout 3600s", needs_cursor=True
             )
@@ -152,7 +164,8 @@ class OperatorWorkflow:
         if persist:
             for item in reviews:
                 cid = item.get("coupon_id")
-                if cid:
+                # Blad Groqa nie trafia do coupons.groq_reasoning (G-operator-5).
+                if cid and item.get("ai_ok", True):
                     append_review_to_coupon(
                         int(cid), item.get("ai_review", ""), self.user_id
                     )
@@ -179,13 +192,13 @@ class OperatorWorkflow:
             self._notify(f"Operator: preflight FAIL - {pf.stderr_tail[:400]}")
 
         if not skip_smoke:
-            smoke_results.extend(self.run_smoke())
+            # preflight juz wyzej — bez drugiego przebiegu (G-operator-6).
+            smoke_results.extend(self.run_smoke(pomin=frozenset({"scripts.preflight"})))
 
+        # Zrodlo prawdy = flaga critical w manifest.py, nie reczna lista (G-operator-6).
+        krytyczne = {"preflight"} | {c.id for c in CAPABILITIES if c.critical}
         critical_fail = any(
-            not r.ok
-            for r in smoke_results
-            if r.capability_id
-            in ("preflight", "api.health", "api.login_admin", "pytest.gate")
+            not r.ok for r in smoke_results if r.capability_id in krytyczne
         )
         pipeline_result = None
         if not critical_fail:
