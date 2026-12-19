@@ -112,7 +112,10 @@ def wyswietl_predykcje(wynik: dict):
     if pewnosc >= 80:   kp = "bold green"
     elif pewnosc >= 55: kp = "bold yellow"
     else:               kp = "bold red"
-    nt.append(f"\n  Pewnosc modelu: [{kp}]{pewnosc}%[/{kp}]  \n")
+    # Text.append nie parsuje markupu Rich — styl przez parametr (G-export-3).
+    nt.append("\n  Pewnosc modelu: ")
+    nt.append(f"{pewnosc}%", style=kp)
+    nt.append("  \n")
     nt.append("\n  Najbardziej prawdopodobny wynik  \n", style="dim italic")
     console.print(Panel(nt, border_style="blue", padding=(0,4)))
     console.print()
@@ -170,7 +173,7 @@ def wyswietl_predykcje(wynik: dict):
             f"–  ({h2h_a.get('n_h2h',0)} meczow)"),
         ("Home Fortress",           f"🏰 {fort_g.get('seria',0)} mecze" if fort_g.get("fortress") else "–"),
         ("─"*28,                    "─"*16),
-        (f"Pewnosc modelu [{kp}]",  f"[{kp}]{pewnosc}%[/{kp}]"),
+        ("Pewnosc modelu",          f"[{kp}]{pewnosc}%[/{kp}]"),
     ]:
         ts.add_row(lbl, val)
 

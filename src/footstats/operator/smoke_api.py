@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+from datetime import date, timedelta
 
 from footstats.operator.runner import RunResult
 
@@ -23,7 +24,10 @@ def _ensure_test_env() -> None:
     import bcrypt
 
     if _TEST_HASH is None:
-        _TEST_HASH = bcrypt.hashpw(os.getenv("SMOKE_TEST_PASS", "changeme").encode(), bcrypt.gensalt()).decode()
+        # Hash z TEGO hasla, ktorym _login() sie loguje — inaczej kazdy login to 401
+        # i nieudana proba nabija failed_attempts kontu id=1 (G-operator-2).
+        haslo = os.getenv("FOOTSTATS_PASSWORD") or os.getenv("SMOKE_TEST_PASS", "changeme")
+        _TEST_HASH = bcrypt.hashpw(haslo.encode(), bcrypt.gensalt()).decode()
     os.environ.setdefault("FOOTSTATS_PASSWORD_HASH", _TEST_HASH)
 
 
@@ -66,14 +70,17 @@ def _login(client) -> str:
 
 
 def _headers(client) -> dict:
-    return {"Authorization": f"Bearer {_login(client)}"}
+    # Jeden login na sesje: 9 prob na przebieg przekraczalo prog blokady konta
+    # (5) i limit 10/min na /api/auth/login (G-operator-2).
+    token = _token_cache or _login(client)
+    return {"Authorization": f"Bearer {token}"}
 
 
 def run_api_check(check: str, cap_id: str, timeout_s: int = 60) -> RunResult:
     t0 = time.monotonic()
     try:
         client = _client()
-        h = _headers(client)
+        h = {} if check in ("health", "login") else _headers(client)
 
         if check == "health":
             r = client.get("/health")
@@ -139,7 +146,8 @@ def run_api_check(check: str, cap_id: str, timeout_s: int = 60) -> RunResult:
                     }],
                     "total_odds": 1.5,
                     "stake_pln": 2.0,
-                    "match_date": "2099-01-01",
+                    # Endpoint odrzuca daty > 14 dni naprzod kodem 422 (G-operator-3).
+                    "match_date": (date.today() + timedelta(days=1)).isoformat(),
                     "validate_only": True,
                 },
             )
