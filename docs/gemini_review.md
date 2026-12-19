@@ -1093,3 +1093,151 @@ Pliki nieprzeczytane: brak.
 - Zysk: Usuwa rozjazd środowiskowy między `runner.py` a `workflow.py` (`G-operator-4`) oraz martwe flagi `critical=True` w `manifest.py` (`G-operator-6`).
 - Koszt/ryzyko: mały — upraszcza `workflow.py` i usuwa duplikację kodu bez zmian kontraktu raportu.
 
+
+## scrapers-2 (2026-12-18)
+
+Przejrzane pliki (14): [bzzoiro.py](file:///F:/bot/Footstats/src/footstats/scrapers/bzzoiro.py) (437), [fotmob.py](file:///F:/bot/Footstats/src/footstats/scrapers/teamnews/fotmob.py) (328), [base.py](file:///F:/bot/Footstats/src/footstats/scrapers/teamnews/base.py) (140), [sklad.py](file:///F:/bot/Footstats/src/footstats/scrapers/teamnews/sklad.py) (136), [sedzia.py](file:///F:/bot/Footstats/src/footstats/scrapers/teamnews/sedzia.py) (66), [aggregator.py](file:///F:/bot/Footstats/src/footstats/scrapers/sources/aggregator.py) (172), [footballdata_source.py](file:///F:/bot/Footstats/src/footstats/scrapers/sources/footballdata_source.py) (205), [espn_stats.py](file:///F:/bot/Footstats/src/footstats/scrapers/sources/espn_stats.py) (138), [af_source.py](file:///F:/bot/Footstats/src/footstats/scrapers/sources/af_source.py) (102), [thesportsdb_source.py](file:///F:/bot/Footstats/src/footstats/scrapers/sources/thesportsdb_source.py) (137), [source_manager.py](file:///F:/bot/Footstats/src/footstats/scrapers/source_manager.py) (151), [odds_snapshot.py](file:///F:/bot/Footstats/src/footstats/scrapers/odds_snapshot.py) (204), [football_data.py](file:///F:/bot/Footstats/src/footstats/scrapers/football_data.py) (146), [clubelo.py](file:///F:/bot/Footstats/src/footstats/scrapers/clubelo.py) (202).
+Pliki nieprzeczytane: brak (wszystkie 14 plików z zakresu `scrapers-2` przeczytane).
+
+### G-scrapers-2-1 · `TheSportsDBSource._pobierz_json` keszuje na 6h mecze przed końcem oraz niezweryfikowany tekst przed `json.loads`
+- Status: NAPRAWIONE — PR #151 (cache tylko gdy wszystkie mecze FT)
+- Miejsce: [thesportsdb_source.py:88-100](file:///F:/bot/Footstats/src/footstats/scrapers/sources/thesportsdb_source.py#L88-L100)
+- Kod:
+  ```python
+  cache_path.parent.mkdir(parents=True, exist_ok=True)
+  cache_path.write_text(tekst, encoding="utf-8")
+  return json.loads(tekst)
+  ```
+- Problem: Dwie usterki w cache dyskowym TheSportsDB (`CACHE_TTL_SEKUNDY = 6 * 3600`): (1) Dokładny bliźniak błędu `G-scrapers-1-7` (naprawionego w `espn_source.py` w PR #136) — `_pobierz_json` bezwarunkowo zapisuje na dysk odpowiedź dnia również wtedy, gdy mecze mają status `NS`/w trakcie lub `events` jest `None`/puste, zamrażając stan bez wyników (`ft_home=None`) na 6 godzin. (2) Zapis `cache_path.write_text(tekst)` wykonuje się **przed** `json.loads(tekst)`: odpowiedź HTTP 200 z niepoprawnym JSON-em lub stroną błędu/limitu HTML zatruwa plik cache na 6 godzin (każdy kolejny odczyt w l. 91 rzuca `ValueError`, łapany jako `[]`).
+- Pewność: wysoka
+
+### G-scrapers-2-2 · Bezpiecznik `KREDYTY_MINIMUM = 50` w `odds_snapshot.py` trzyma stan tylko w RAM — każdy przebieg Cloud Run Job i tak wysyła pierwsze zapytanie
+- Status: POTWIERDZONE — ODŁOŻONE (licznik w RAM; patrz P-scrapers-2-1)
+- Miejsce: [odds_snapshot.py:40](file:///F:/bot/Footstats/src/footstats/scrapers/odds_snapshot.py#L40) oraz [odds_snapshot.py:186-196](file:///F:/bot/Footstats/src/footstats/scrapers/odds_snapshot.py#L186-L196)
+- Kod:
+  ```python
+  _ostatnie_kredyty: int | None = None
+  # :186-195
+  for sport_key in LIGI_PILOTA:
+      if _ostatnie_kredyty is not None and _ostatnie_kredyty < KREDYTY_MINIMUM:
+          ...
+      wiersze.extend(pobierz_migawke(sport_key, klucz=klucz))
+  ```
+- Problem: `_ostatnie_kredyty` jest zmienną wyłącznie w pamięci procesu (nie jest utrwalana i nie jest współdzielona z `odds_api.py`). Na produkcji Cloud Run Jobs (11:00 i 23:00) startują za każdym razem w świeżym procesie z `_ostatnie_kredyty = None`, więc `zamiataj_pilota()` zawsze przepuszcza pierwszą ligę (`soccer_epl`, `markets="h2h,totals"` = 2 kredyty) zanim odczyta `x-requests-remaining`, a samo `pobierz_migawke()` nie sprawdza progu w ogóle. Po spadku puli poniżej 50 kredytów pilot w kolejnych uruchomieniach wyjada rezerwę przeznaczoną dla produkcyjnego `odds_api.py` aż do zera.
+- Pewność: wysoka
+
+### G-scrapers-2-3 · `consensus_result` zlicza głosy po liczbie wpisów zamiast unikalnych źródeł, a `fetch_all` połyka błędy bez logu
+- Status: NAPRAWIONE — PR #151 (głosy po unikalnych źródłach + łapanie RequestException/OSError)
+- Miejsce: [aggregator.py:48-52](file:///F:/bot/Footstats/src/footstats/scrapers/sources/aggregator.py#L48-L52) oraz [aggregator.py:148-166](file:///F:/bot/Footstats/src/footstats/scrapers/sources/aggregator.py#L148-L166)
+- Kod:
+  ```python
+  for m in kandydaci:
+      glosy.setdefault((m.ft_home, m.ft_away), []).append(m)  # type: ignore[arg-type]
+  najliczniejsze = sorted(glosy.values(), key=len, reverse=True)
+  if len(najliczniejsze[0]) == len(najliczniejsze[1]):
+  ```
+- Problem: (1) Głosowanie w `consensus_result` liczy `len(grupa)` (liczbę obiektów `MatchData`) zamiast liczby unikalnych źródeł (`len({m.source for m in grupa})`). Jeśli jedno źródło wyemituje dwa wpisy pasujące do tego samego `match_key` (duplikat albo kolizja drużyn po normalizacji), dostaje 2 głosy i przegłosowuje inne źródło 2:1 zamiast zadziałać fail-closed jak przy remisie 1:1. (2) W `fetch_all` (`:48-52`) `except (KeyError, TypeError, ValueError, AttributeError): wynik[source.name] = []` nie loguje żadnego ostrzeżenia (cicha utrata całego źródła) oraz nie przechwytuje `requests.RequestException`/`OSError`.
+- Pewność: wysoka
+
+### G-scrapers-2-4 · `klucz_gracza` nie transliteruje `ł`, `ø`, `đ`, `ß` ani dywizów — rozjazd z `utils/betting.py:normalizuj_nazwisko`
+- Status: ODŁOŻONE — team news wyłączony
+- Miejsce: [base.py:24-26](file:///F:/bot/Footstats/src/footstats/scrapers/teamnews/base.py#L24-L26) (oraz użycia w [sklad.py:100](file:///F:/bot/Footstats/src/footstats/scrapers/teamnews/sklad.py#L100), [fotmob.py:141](file:///F:/bot/Footstats/src/footstats/scrapers/teamnews/fotmob.py#L141))
+- Kod:
+  ```python
+  bez_znakow = unicodedata.normalize("NFKD", nazwisko or "")
+  bez_znakow = "".join(c for c in bez_znakow if not unicodedata.combining(c))
+  return " ".join(bez_znakow.casefold().split())
+  ```
+- Problem: Rozkład Unicode `NFKD` nie rozbija liter `Ł/ł`, `Ø/ø`, `Đ/đ`, w przeciwieństwie do drugiej kopii normalizacji nazwisk w [betting.py:75-84](file:///F:/bot/Footstats/src/footstats/utils/betting.py#L75-L84) (`_ZNAKI_BEZ_ROZKLADU` + zamiana `-` na spację). W rezultacie `klucz_gracza("Łukasz Skorupski")` zwraca `"łukasz skorupski"` ≠ `"lukasz skorupski"` (a nawet `klucz_skrocony` daje różne inicjały `"ł skorupski"` ≠ `"l skorupski"`), podobnie dla `"Martin Ødegaard"`, `"Rasmus Højlund"`, `"Đorđe Petrović"` oraz nazwisk z dywizem vs spacją. Powoduje to ciche niedopasowanie gracza między danymi ASCII a UTF-8.
+- Pewność: wysoka
+
+### G-scrapers-2-5 · `BzzoiroClient.predykcje_tygodnia(liga_kod=...)` dla nieobsługiwanej ligi (`"EKS"` / nieznany kod) pobiera wszystkie ligi świata zamiast `[]`
+- Status: CZĘŚCIOWO — PR #151 (komplet 1X2 wymagany); brak filtra dla ligi bez odpowiednika ODRZUCONE — świadoma decyzja, `tests/test_bzzoiro.py:523`
+- Miejsce: [bzzoiro.py:49](file:///F:/bot/Footstats/src/footstats/scrapers/bzzoiro.py#L49), [bzzoiro.py:171-175](file:///F:/bot/Footstats/src/footstats/scrapers/bzzoiro.py#L171-L175) (oraz [bzzoiro.py:317,332-334](file:///F:/bot/Footstats/src/footstats/scrapers/bzzoiro.py#L317-L334))
+- Kod:
+  ```python
+  liga_id = None
+  if liga_kod:
+      liga_id = self._LIGA_IDS.get(liga_kod)
+  if liga_id:
+      params["league_id"] = liga_id
+  ```
+- Problem: `_LIGA_IDS` jawnie mapuje `"EKS": None`, a nieznane kody lig również dają `None`. Zamiast zwrócić `[]`, gdy podano nieobsługiwany `liga_kod`, funkcja pomija parametr `league_id` i pobiera `/predictions/` oraz wszystkie strony `/odds/` dla całego świata, zwracając mecze obcych lig jako wynik zapytania o jedną ligę. Dodatkowo `_pred_ml_z_v2` (`:317,332-334`) sprawdza wyłącznie `mr.get("prob_home") is None`, a brak `prob_draw`/`prob_away` podstawia `0` — co `_bzz_parse_prob` normalizuje do zmyślonego `100%/0%/0%` (w przeciwieństwie do `_kursy_konsensusu:244`, które wymaga kompletu 1X2).
+- Pewność: wysoka
+
+### G-scrapers-2-6 · `FootballDataSource.fetch` nie obcina `date[:10]` i nie łapie `ValueError` w `_sezon_z_daty`
+- Status: NAPRAWIONE — PR #151
+- Miejsce: [footballdata_source.py:69](file:///F:/bot/Footstats/src/footstats/scrapers/sources/footballdata_source.py#L69), [footballdata_source.py:120](file:///F:/bot/Footstats/src/footstats/scrapers/sources/footballdata_source.py#L120), [footballdata_source.py:199](file:///F:/bot/Footstats/src/footstats/scrapers/sources/footballdata_source.py#L199)
+- Kod:
+  ```python
+  def fetch(self, date: str) -> list[MatchData]:
+      sezon = self._sezon_z_daty(date)
+  # :199
+  dt = datetime.strptime(date, "%Y-%m-%d")
+  ```
+- Problem: W przeciwieństwie do pozostałych adapterów `ResultsSource` (`af_source.py:59`, `thesportsdb_source.py:94`, `espn_source.py:80`), `FootballDataSource.fetch` nie przycina wejścia do `date[:10]` i wywołuje `datetime.strptime` poza blokiem `try/except`. Przekazanie pełnego ISO timestampu (`"2026-12-18T18:00:00Z"`) lub błędnego napisu rzuca nieprzechwycony `ValueError` (łamiąc kontrakt graceful `ResultsSource`), a w `aggregator.fetch_all` po cichu wyłącza wszystkie 13 lig `football-data.co.uk` bez logu.
+- Pewność: wysoka
+
+### G-scrapers-2-7 · `APIFootballSource._mapuj_fixture` rzuca niełapany `AttributeError` dla `null` w JSON-ie, a błędy z `fetch` połyka bez logu
+- Status: ODŁOŻONE — `APISPORTS_ENABLED=0`
+- Miejsce: [af_source.py:68-69](file:///F:/bot/Footstats/src/footstats/scrapers/sources/af_source.py#L68-L69) oraz [af_source.py:73-75,89-90](file:///F:/bot/Footstats/src/footstats/scrapers/sources/af_source.py#L73-L90)
+- Kod:
+  ```python
+  halftime = fixture.get("score", {}).get("halftime", {})
+  ht_home, ht_away = halftime.get("home"), halftime.get("away")
+  # :68-69
+  except (KeyError, TypeError, ValueError):
+      return []
+  ```
+- Problem: `.get("score", {}).get("halftime", {})` (oraz analogiczne łańcuchy dla `teams` w l. 73–75 i `fixture.status` w l. 79) zwraca `None`, gdy klucz istnieje z wartością `null` w JSON-ie (w przeciwieństwie do `utils/betting.py:25`, które używa `or {}`). Wywołanie `.get("home")` na `None` rzuca `AttributeError`, którego `except (KeyError, TypeError, ValueError)` w l. 68 nie łapie — jeden taki fixture wywala cały `fetch()`. Z kolei złapany błąd jednego fixture w pętli l. 63–66 odrzuca wszystkie mecze całego dnia i cicho zwraca `[]` bez logu. *(Na produkcji obecnie nieaktywne przy `APISPORTS_ENABLED=0`.)*
+- Pewność: wysoka
+
+### G-scrapers-2-8 · `FotMobTeamNews` i `sklad.py` nie chronią parsowania JSON przed `AttributeError`/`TypeError`, łamiąc kontrakt graceful
+- Status: ODŁOŻONE — FotMob za Turnstile, team news wyłączony
+- Miejsce: [fotmob.py:242,307,322-323](file:///F:/bot/Footstats/src/footstats/scrapers/teamnews/fotmob.py#L307-L323) oraz [sklad.py:43,59-60](file:///F:/bot/Footstats/src/footstats/scrapers/teamnews/sklad.py#L43-L60)
+- Kod:
+  ```python
+  mecze = parsuj_liste_dnia(surowe)
+  # :322-323
+  tn = parsuj_mecz(szczegoly, date, home=m.home, away=m.away)
+  tn = self._dodaj_pozycje(tn, szczegoly)
+  ```
+- Problem: W `fotmob.py` wywołania `parsuj_liste_dnia`, `parsuj_mecz`, `_dodaj_pozycje` i `parsuj_pozycje` (`:242`) leżą **poza** blokami `try/except`, a `parsuj_liste_dnia:155` dodatkowo wywołuje niechronione `int(mid)`. W `sklad.py:59-60` `except (requests.RequestException, ValueError)` nie łapie `AttributeError`/`TypeError` przy zmianie kształtu JSON-a (np. lista zamiast słownika w `squad` lub `suggestions`). Wbrew deklaracji w docstringu (`fotmob.py:9-12`) zmiana struktury odpowiedzi rzuca nieobsłużony wyjątek zamiast zalogować błąd i zwrócić `[]`/`None`. *(Uwaga: sam FotMob od 01.12 jest zablokowany przez Turnstile i `FOOTSTATS_TEAM_NEWS` jest wyłączone.)*
+- Pewność: wysoka
+
+### G-scrapers-2-9 · `statystyki_sedziego` nie sprawdza `valueType` dla `redCards` (wbrew własnemu kontraktowi)
+- Status: NAPRAWIONE — PR #151
+- Miejsce: [sedzia.py:59-64](file:///F:/bot/Footstats/src/footstats/scrapers/teamnews/sedzia.py#L59-L64) (por. [sedzia.py:17-19,55](file:///F:/bot/Footstats/src/footstats/scrapers/teamnews/sedzia.py#L17-L56))
+- Kod:
+  ```python
+  czerwone = stat.get("redCards") or {}
+  suma_czerwonych = czerwone.get("value")
+  if isinstance(suma_czerwonych, (int, float)) and liczba_meczow:
+      wynik["avg_red"] = round(float(suma_czerwonych) / liczba_meczow, 4)
+  ```
+- Problem: Moduł jawnie deklaruje, że `valueType` jest sprawdzany, nie zakładany — dla `yellowCards` (l. 55) wymaga `valueType == "perMatch"`, natomiast dla `redCards` (l. 59–64) ani dla `matches` (l. 47–50) w ogóle nie weryfikuje `valueType == "total"`. Jeśli źródło poda `redCards` z `valueType == "perMatch"`, kod bez ostrzeżenia podzieli średnią jeszcze raz przez `liczba_meczow` (zaniżając `avg_red` ~30–50×).
+- Pewność: wysoka
+
+---
+
+### P-scrapers-2-1 · Trwały licznik kredytów The Odds API współdzielony między `odds_snapshot.py` i `odds_api.py`
+- Status: ODŁOŻONY
+- Miejsce: [odds_snapshot.py:40,55-64,177-204](file:///F:/bot/Footstats/src/footstats/scrapers/odds_snapshot.py#L40-L64)
+- Pomysł: Zapisywać `x-requests-remaining` (z miesiącem/timestampem) w jednym wspólnym miejscu trwałym (wiersz w `bot_settings` w Postgresie — bo Cloud Run Jobs mają efemeryczny dysk — z fallbackiem na plik cache lokalnie), aktualizowanym przez `odds_snapshot.py` i `odds_api.py`, oraz egzekwować próg `KREDYTY_MINIMUM` już na wejściu do `pobierz_migawke()` (z automatycznym resetem po zmianie miesiąca).
+- Zysk: Usuwa `G-scrapers-2-2` i gwarantuje, że eksperymentalny pilot nie zje miesięcznej rezerwy 50 kredytów produkcyjnego `odds_api.py` przy codziennych efemerycznych uruchomieniach Cloud Run Jobs; mierzalne testem symulującym dwa niezależne procesy z wyzerowanym stanem w pamięci.
+- Koszt/ryzyko: mały — kilkanaście linii odczytu/zapisu jednego klucza bez zmiany formatu zwracanych wierszy.
+
+### P-scrapers-2-2 · Jedna kanoniczna normalizacja nazwisk graczy dla `teamnews/base.py` i `utils/betting.py`
+- Status: ODŁOŻONY
+- Miejsce: [base.py:15-26](file:///F:/bot/Footstats/src/footstats/scrapers/teamnews/base.py#L15-L26) (wspólnie z [betting.py:75-84](file:///F:/bot/Footstats/src/footstats/utils/betting.py#L75-L84))
+- Pomysł: Ujednolicić `klucz_gracza` i `normalizuj_nazwisko` do jednej implementacji z tabelą znaków bez rozkładu NFKD (`ł/ø/đ/ß`), usuwaniem kropek i zamianą dywizów na spacje, pozostawiając jedną z nazw jako cienki alias.
+- Zysk: Zamyka `G-scrapers-2-4` oraz usuwa duplikację i rozjazd reguły dopasowania zawodników między modułami `scrapers/teamnews` i `utils/betting`; mierzalne deterministycznym testem na nazwiskach z `Ł/Ø/Đ/ß` i łącznikami.
+- Koszt/ryzyko: mały — lokalna zmiana bez wpływu na zamrożony model predykcji i kontrakty API.
+
+### P-scrapers-2-3 · Reużycie dyskowego cache `EspnSource` w `espn_stats.py` i skrócenie pętli `(-1, 0, 1)`
+- Status: ODŁOŻONY
+- Miejsce: [espn_stats.py:76-95](file:///F:/bot/Footstats/src/footstats/scrapers/sources/espn_stats.py#L76-L95) (por. [espn_source.py:98-120](file:///F:/bot/Footstats/src/footstats/scrapers/sources/espn_source.py#L98-L120))
+- Pomysł: Zamiast wysyłać 3 surowe żądania HTTP (`dates=d-1..d+1&limit=1000`) przy każdym wywołaniu `statystyki_meczu()`, pobierać listę zdarzeń przez bezpieczny 6h cache `EspnSource._zdarzenia(dzien)` (który keszuje wyłącznie w pełni zakończone dni) oraz iterować w kolejności `(0, -1, 1)` z wczesnym wyjściem przy dokładnym trafieniu (`ocena >= 0.99`).
+- Zysk: Przy rozliczaniu kuponów z wieloma nogami `Corners`/`GOL`/`SOT` zmniejsza liczbę wywołań nieoficjalnego scoreboardu ESPN z `3×N` do `0–1` na dzień meczu, skracając czas `/api/cron/settle-manual` i ryzyko blokady po stronie ESPN; mierzalne liczbą zapytań HTTP w testach wielonogiego kuponu.
+- Koszt/ryzyko: mały — `espn_stats.py` już importuje z `espn_source.py`, a zewnętrzny kształt `statystyki_meczu` pozostaje bez zmian.
+

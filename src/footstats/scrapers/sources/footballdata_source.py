@@ -66,7 +66,14 @@ class FootballDataSource:
         Graceful: błąd sieci/parsowania pojedynczej ligi -> [] dla niej,
         reszta lig kontynuuje.
         """
-        sezon = self._sezon_z_daty(date)
+        # Kontrakt graceful jak w pozostalych adapterach: pelny ISO timestamp
+        # i bledna data nie wywracaja fetch (G-scrapers-2-6, Gemini 18.12).
+        date = date[:10]
+        try:
+            sezon = self._sezon_z_daty(date)
+        except ValueError:
+            log.warning("football-data: niepoprawna data %r", date)
+            return []
         mecze: list[MatchData] = []
         for kod_ligi in KODY_LIG:
             mecze.extend(self._fetch_liga(kod_liga=kod_ligi, sezon=sezon, date=date))
