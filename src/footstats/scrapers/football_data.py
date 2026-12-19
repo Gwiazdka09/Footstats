@@ -73,7 +73,7 @@ class APIClient:
 
     def tabela(self, kod: str) -> pd.DataFrame | None:
         dane = self.get(f"/competitions/{kod}/standings")
-        if not dane or "standings" not in dane:
+        if not dane or not dane.get("standings"):
             return None
         wiersze = []
         for w in dane["standings"][0]["table"]:
