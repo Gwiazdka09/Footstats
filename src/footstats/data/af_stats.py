@@ -49,11 +49,22 @@ from pathlib import Path
 
 import pandas as pd
 
-from footstats.data.historical_loader import CACHE_DIR
+from footstats.data import historical_loader as _hl
 
 log = logging.getLogger(__name__)
 
-SCIEZKA_AF_STATS = CACHE_DIR / "af_stats.parquet"
+# Wartosc z chwili importu — zostaje dla zgodnosci (testy ja podmieniaja).
+# Domyslna sciezka liczy sie POZNO przez `sciezka_af_stats()`, inaczej monkeypatch
+# `historical_loader.CACHE_DIR` dalej czytal i nadpisywal plik z repo (G-data-4).
+SCIEZKA_AF_STATS = _hl.CACHE_DIR / "af_stats.parquet"
+_SCIEZKA_Z_IMPORTU = SCIEZKA_AF_STATS
+
+
+def sciezka_af_stats() -> Path:
+    """Sciezka af_stats.parquet: jawna podmiana stalej albo biezacy CACHE_DIR."""
+    if SCIEZKA_AF_STATS != _SCIEZKA_Z_IMPORTU:
+        return SCIEZKA_AF_STATS
+    return _hl.CACHE_DIR / "af_stats.parquet"
 
 # Klucz złączenia. `date` normalizowana do doby: API-Football podaje kick-off
 # ze znacznikiem godziny, football-data samą datę.
@@ -84,7 +95,7 @@ def wczytaj_af_stats(sciezka: Path | None = None) -> pd.DataFrame:
     wyglądałby identycznie jak brak, a stracilibyśmy komplet zapłaconych danych
     nie wiedząc o tym.
     """
-    sciezka = Path(sciezka or SCIEZKA_AF_STATS)
+    sciezka = Path(sciezka or sciezka_af_stats())
     if not sciezka.exists():
         return _pusta_ramka()
     try:
@@ -107,7 +118,7 @@ def zapisz_af_stats(df: pd.DataFrame, sciezka: Path | None = None) -> None:
     atomowe w obrębie jednego systemu plików, więc czytelnik widzi albo starą
     wersję, albo nową, nigdy połówki.
     """
-    sciezka = Path(sciezka or SCIEZKA_AF_STATS)
+    sciezka = Path(sciezka or sciezka_af_stats())
     sciezka.parent.mkdir(parents=True, exist_ok=True)
     tmp = sciezka.with_suffix(sciezka.suffix + ".tmp")
     df.to_parquet(tmp, index=False)
@@ -154,6 +165,24 @@ def scal_statystyki(
     if not obecne:
         return df
 
+    # Ta sama mapa pisowni co w `load_cached` — inaczej statystyki zapisane pod
+    # stara nazwa klubu cicho nie trafiaja po ujednoliceniu (G-data-2, Gemini 18.12).
+    from footstats.data.rozszczepienia import scal_z_pliku
+    if "league" in af.columns and not af.empty:
+        przed = af
+        af = scal_z_pliku(af)
+        # Ten sam mecz pobrany pod stara i nowa pisownia: po ujednoliceniu zostaje
+        # wiersz, ktory JUZ mial nowa nazwe. Duplikaty niezwiazane z mapa dalej
+        # zglasza kontrola ponizej.
+        przemianowane = (af["home"] != przed["home"]) | (af["away"] != przed["away"])
+        # Najpierw odrzucamy puste wiersze — inaczej pusty wiersz pod nowa nazwa
+        # wypchnalby przemianowany wiersz, ktory jako jedyny ma statystyki.
+        z_danymi = af[obecne].notna().any(axis=1)
+        af, przemianowane = af[z_danymi], przemianowane[z_danymi]
+        if przemianowane.any():
+            k = _klucz_ramki(af).astype(str).agg("|".join, axis=1)
+            ma_oryginal = (~przemianowane).groupby(k).transform("any")
+            af = af[~(przemianowane & ma_oryginal)]
     prawa = af.dropna(subset=obecne, how="all")
     if prawa.empty:
         return df
