@@ -7,8 +7,12 @@ fs = pytest.importorskip("footstats.scrapers.form_scraper")
 
 
 def _pw_timeout():
-    from playwright.sync_api import TimeoutError as PWTimeout
-    return PWTimeout("Timeout 12000ms exceeded")
+    # fs.PWError = błąd Playwrighta albo zastępnik, gdy CI go nie ma ([scraper] nieinstalowany)
+    try:
+        from playwright.sync_api import TimeoutError as PWTimeout
+        return PWTimeout("Timeout 12000ms exceeded")
+    except ImportError:
+        return fs.PWError("Timeout 12000ms exceeded")
 
 
 def test_sofa_fetch_timeout_playwrighta_daje_none():
@@ -30,7 +34,7 @@ def test_flashscore_timeout_playwrighta_daje_none(monkeypatch):
 def test_sofa_session_blad_startu_daje_none(monkeypatch):
     p = MagicMock()
     p.chromium.launch.side_effect = _pw_timeout()
-    monkeypatch.setattr(fs, "sync_playwright", lambda: MagicMock(start=lambda: p))
+    monkeypatch.setattr(fs, "sync_playwright", lambda: MagicMock(start=lambda: p), raising=False)
     monkeypatch.setattr(fs, "PLAYWRIGHT_OK", True)
     assert fs._sofa_session() is None
     p.stop.assert_called_once()
