@@ -1241,3 +1241,166 @@ Pliki nieprzeczytane: brak (wszystkie 14 plików z zakresu `scrapers-2` przeczyt
 - Zysk: Przy rozliczaniu kuponów z wieloma nogami `Corners`/`GOL`/`SOT` zmniejsza liczbę wywołań nieoficjalnego scoreboardu ESPN z `3×N` do `0–1` na dzień meczu, skracając czas `/api/cron/settle-manual` i ryzyko blokady po stronie ESPN; mierzalne liczbą zapytań HTTP w testach wielonogiego kuponu.
 - Koszt/ryzyko: mały — `espn_stats.py` już importuje z `espn_source.py`, a zewnętrzny kształt `statystyki_meczu` pozostaje bez zmian.
 
+
+## scrapers-3 (2026-12-18)
+
+Przejrzane pliki (8): `src/footstats/scrapers/results_updater.py` (666), `src/footstats/scrapers/closing_odds.py` (214), `src/footstats/scrapers/football_data.py` (146), `src/footstats/scrapers/clubelo.py` (202), `src/footstats/scrapers/odds_api.py` (267), `src/footstats/scrapers/source_manager.py` (151), `src/footstats/scrapers/fixtures_fallback.py` (194), `src/footstats/scrapers/flashscore_results.py` (220).
+
+### G-scrapers-3-1 · `update_pending` nie łapie `psycopg2.Error` przy zapisie wyniku i podbijaniu `settle_attempts`
+- Status: NAPRAWIONE — PR #152 (`psycopg2.Error`/`sqlite3.Error` przy zapisie wyniku i liczniku prób)
+- Miejsce: `src/footstats/scrapers/results_updater.py:611-629` oraz `:642-647`
+- Kod:
+  ```python
+  except (OSError, ValueError, RuntimeError) as e:
+      log.error("Błąd update_result ID=%s: %s", p["id"], e)
+      stats["errors"] += 1
+  ...
+  except (OSError, ValueError, RuntimeError, ImportError) as e:
+      log.warning("Nie udało się podbić licznika prób rozliczenia: %s", e)
+  ```
+- Problem: Na produkcji `core/backtest.py` (`update_result`, `zwieksz_probe_rozliczenia`) zapisuje do PostgreSQL przez `psycopg2`, a `psycopg2.Error` dziedziczy bezpośrednio po `Exception`, nie po `OSError`/`ValueError`/`RuntimeError` (w przeciwieństwie do `_BLEDY_BAZY` w `evening_agent.py:345-346`). Przejściowy błąd Postgresa na jednym meczu (`OperationalError`, zerwane połączenie poolera, deadlock, naruszenie constraintu) ucieka z pętli `for p in pending:`, przerywa rozliczanie wszystkich pozostałych meczów w tym przebiegu i pomija zbiorcze `zwieksz_probe_rozliczenia(nieznalezione)`. Analogiczny błąd w `:645` wywraca cały job już po zapisaniu wyników.
+- Pewność: wysoka
+
+### G-scrapers-3-2 · Funkcje `_fetch_*` w `results_updater.py` ignorują pole `errors` przy HTTP 200 i nie wywołują `apisports_gate.zglos_odpowiedz`
+- Status: NAPRAWIONE — PR #152 (`_odpowiedz_af`: `errors` → pusta lista + `zglos_odpowiedz`)
+- Miejsce: `src/footstats/scrapers/results_updater.py:199-206, 227-234, 294-323, 343-359`
+- Kod:
+  ```python
+  r.raise_for_status()
+  ...
+  for team_stat in r.json().get("response", []):
+      t_name = team_stat.get("team", {}).get("name", "?")
+  ...
+  return res, pozostalo
+  ```
+- Problem: API-Football zwraca zawieszenie konta i przekroczenie limitu dziennego jako HTTP 200 z niepustym polem `errors` i pustym `"response": []` (`apisports_gate.py:76-80`). Żadna z 4 funkcji HTTP w `results_updater.py` nie wywołuje `apisports_gate.zglos_odpowiedz(dane)` ani `blad_konta(dane)`. Konsekwencje (dziś uśpione przy `APISPORTS_ENABLED=0`, aktywują się po ponownym włączeniu AF): (1) `_fetch_statystyki_surowe` zwraca `{}` zamiast `None` przy błędzie limitu/zawieszenia, łamiąc niezmiennik opisany w `:315-320` i powodując, że `af_backfill` trwale oznacza mecze jako `brak_statystyk`; (2) zawieszenie konta nie zatrzaskuje bramki `apisports_gate`, więc pętla dalej wysyła kolejne zapytania na zawieszone konto.
+- Pewność: wysoka
+
+### G-scrapers-3-3 · `flashscore_results.get_match_result` rzuca nieprzechwycony `TypeError` dla timestampów ISO ze strefą czasową (`Z`/`+00:00`) i wyłącza fallback przy read-only `CACHE_DIR`
+- Status: NAPRAWIONE — PR #152 (data obcięta do dnia, cache read-only → bez cache)
+- Miejsce: `src/footstats/scrapers/flashscore_results.py:48-57, 72-73`
+- Kod:
+  ```python
+  try:
+      date_obj = datetime.fromisoformat(match_date)
+  except ValueError:
+      ...
+  CACHE_DIR.mkdir(parents=True, exist_ok=True)
+  ...
+  today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+  diff = (date_obj - today).days
+  ```
+- Problem: (1) `match_date` nie jest ucinane do `[:10]` (w przeciwieństwie do `EspnSource.fetch` i `FootballDataSource.fetch`). W Pythonie 3.11+ pełny timestamp ISO z UTC (`"2026-12-17T20:00:00Z"` lub `"+00:00"`) parsuje się do timezone-aware `datetime`, po czym `date_obj - today` (naive) w `:73` rzuca nieprzechwycony `TypeError: can't subtract offset-naive and offset-aware datetimes` (również dla `match_date=None` w `:49`, bo `except ValueError` nie łapie `TypeError`). `results_updater.py:603` łapie tylko `(OSError, ValueError, AttributeError)`, więc `TypeError` przerywa cały przebieg. (2) `CACHE_DIR.mkdir(...)` w `:56` stoi poza `try/except` i domyślnie celuje w `src/cache/flashscore` (wewnątrz katalogu kodu). W środowisku z katalogiem kodu tylko do odczytu `PermissionError`/`OSError` przerywa `get_match_result` przed pobraniem strony po sieci, a `results_updater.py:603-604` połyka to na poziomie `log.debug`, cicho wyłączając cały fallback FlashScore.
+- Pewność: wysoka
+
+### G-scrapers-3-4 · `closing_odds.kursy_zamkniecia` nie obcina timestampu ISO (cicho zwraca `None` po pobraniu 13 CSV) i rzuca wyjątek przy niepoprawnej dacie
+- Status: NAPRAWIONE — PR #152
+- Miejsce: `src/footstats/scrapers/closing_odds.py:54-56, 137, 148`
+- Kod:
+  ```python
+  sezon = _sezon_z_daty(data)
+  ...
+  if _data_csv_na_iso(wiersz.get("Date", "")) != data:
+      continue
+  ```
+- Problem: (1) Gdy `data` to pełny ISO timestamp (np. `"2026-08-15T18:30:00Z"` lub `"2026-08-15 18:30:00"`), `_sezon_z_daty` przechodzi bez błędu (wycina `[:4]` i `[5:7]`), funkcja pobiera i parsuje wszystkie 13 plików CSV `football-data.co.uk`, ale warunek w `:148` porównuje `"YYYY-MM-DD"` z pełnym timestampem — więc nigdy nie trafia żadnego wiersza i cicho zwraca `None` (ten sam błąd co naprawiony `G-scrapers-2-6` w `FootballDataSource.fetch`). (2) Gdy `data` jest puste (`""`/`None`) lub w formacie innym niż `YYYY-MM-DD`, `_sezon_z_daty` rzuca nieprzechwycony `ValueError`/`TypeError` zamiast zwrócić `None` zgodnie z kontraktem funkcji.
+- Pewność: wysoka
+
+### G-scrapers-3-5 · `odds_api.dolacz_kursy_odds_api` indeksuje mecze bez daty (kolizja meczów tej samej pary) i gubi większość drużyn przez surowe `_norm_ascii`
+- Status: POTWIERDZONE — ODŁOŻONE (kolizja pary bez daty rzadka w oknie The Odds API; klucz z datą grozi zgubieniem meczów koło północy UTC). Surowe `_norm_ascii` ODRZUCONE — świadomy wybór (docstring `_klucz`, `core/match_linker.py`)
+- Miejsce: `src/footstats/scrapers/odds_api.py:197-199, 235-255`
+- Kod:
+  ```python
+  indeks: dict[tuple[str, str], dict] = {}
+  for sport_key in sport_keys:
+      for wydarzenie in klient.kursy_ligi(sport_key):
+          ...
+          klucz = _klucz(str(wydarzenie.get("home_team") or ""), str(wydarzenie.get("away_team") or ""))
+          if all(klucz):
+              indeks[klucz] = odds
+  ```
+- Problem: (1) Endpoint `/v4/sports/{sport_key}/odds` zwraca chronologicznie wszystkie nadchodzące mecze ligi (często na 2–3 tygodnie do przodu), a pętla przechodzi też po wielu `sport_keys` (np. liga krajowa + Liga Mistrzów/Europy). Ponieważ klucz indeksu nie zawiera daty (`commence_time` jest całkowicie ignorowane mimo `"dateFormat": "iso"` w `:108`), późniejszy mecz tej samej pary nadpisuje dzisiejszy, a dzisiejszy mecz np. pucharu krajowego spoza The Odds API może cicho dostać kursy z meczu ligowego tej samej pary za 10 dni. (2) `_klucz` używa surowego `_norm_ascii` (uzasadniając to nieaktualnym komentarzem `:198` sprzed poprawki z 2026-07-31 — `normalize_team_name` już rozróżnia City/United). `_norm_ascii` (`normalize.py:460`) usuwa myślniki bez spacji (`"Paris Saint-Germain"` → `"paris saintgermain"` vs `"Paris Saint Germain"`), zostawia podwójne spacje po `&` (`"Brighton & Hove Albion"` → `"brighton  hove albion"` vs `"Brighton and Hove Albion"`), nie zdejmuje prefiksów (`"FC Bayern Munich"` vs `"Bayern München"`) ani aliasów (`"Inter"` vs `"Inter Milan"`, `"Wolves"` vs `"Wolverhampton Wanderers"`). Funkcja zużywa kredyty z limitu 500/mies., po czym nie dopasowuje dużej części czołowych meczów.
+- Pewność: wysoka
+
+### G-scrapers-3-6 · `clubelo.klucz_meczu` używa surowego `_norm_ascii` (gubiąc dopasowania w `cloud_draft`), a `elo_druzyny` pobiera pełny CSV na każde wywołanie bez normalizacji
+- Status: ODŁOŻONE — zmiana dopasowań Elo zmienia wejście modelu, wymaga pomiaru
+- Miejsce: `src/footstats/scrapers/clubelo.py:108-112, 163-170`
+- Kod:
+  ```python
+  def elo_druzyny(nazwa: str, dzien: str | None = None) -> float | None:
+      ranking = pobierz_ranking(dzien)
+      trafienie = ranking.get(nazwa.strip())
+      return trafienie["elo"] if trafienie else None
+  ...
+  def klucz_meczu(gospodarz: str, goscie: str) -> tuple[str, str]:
+      return (_norm_ascii(gospodarz), _norm_ascii(goscie))
+  ```
+- Problem: (1) `klucz_meczu` jest aktywnie używane na produkcji w `core/cloud_draft.py:183, 201` do łączenia meczów Bzzoiro z ClubElo `/Fixtures`. ClubElo używa skróconych nazw (`"Man City"`, `"Man United"`, `"Paris SG"`, `"Bayern"`, `"Milan"`, `"Inter"`, `"Leverkusen"`, `"Atletico"`), natomiast Bzzoiro pełnych (`"Manchester City"`, `"Manchester United"`, `"Paris Saint-Germain"`, `"Bayern München"`, `"AC Milan"`, `"Internazionale"`, `"Bayer Leverkusen"`, `"Atlético Madrid"`). Ponieważ `klucz_meczu` używa `_norm_ascii` zamiast `normalize_team_name` (ponownie powołując się w `:167-168` na nieaktualny błąd City==United), dla wszystkich tych par klucze są rozbieżne i sygnał `elo`/`elo_zgoda` cicho nie powstaje. (2) `elo_druzyny` nie ma cache'owania w `pobierz_ranking` — każde pojedyncze wywołanie pobiera przez HTTP cały plik CSV dnia (~600 klubów) i porównuje nazwę wyłącznie przez case-sensitive exact match.
+- Pewność: wysoka
+
+### G-scrapers-3-7 · `SourceManager` omija `apisports_gate` i wysyła `GET /status` do API-Football mimo `APISPORTS_ENABLED=0`
+- Status: ODŁOŻONE — tylko interaktywne CLI, `APISPORTS_ENABLED=0` na prod
+- Miejsce: `src/footstats/scrapers/source_manager.py:32, 61-67` (w powiązaniu z `src/footstats/scrapers/api_football.py:68-75`)
+- Kod:
+  ```python
+  self.af = APIFootball(klucze[ENV_APISPORTS]) if klucze.get(ENV_APISPORTS) else None
+  ...
+  if self.af:
+      ok, msg = self.af.waliduj()
+  ```
+- Problem: `SourceManager.__init__` tworzy klienta `APIFootball` bez sprawdzenia `apisports_gate.wlaczone()` / `apisports_gate.klucz()`, a `waliduj_i_wyswietl()` wywołuje `self.af.waliduj()`. W `APIFootball.waliduj()` (`api_football.py:74-75`) wykonywane jest bezpośrednie `requests.get(f"{self.BASE}/status", ...)` z całkowitym pominięciem bramki `apisports_gate` i bez `zglos_odpowiedz`. Skutek przy `APISPORTS_ENABLED=0` i obecnym `APISPORTS_KEY`: uruchomienie `SourceManager` wysyła realne żądanie HTTP na wyłączone/zawieszone konto i przy HTTP 200 ustawia `apisports_ok == True`.
+- Pewność: wysoka
+
+### G-scrapers-3-8 · `football_data.APIClient.tabela` rzuca `IndexError` przy pustym `standings` i pomija grupy, a `nadchodzace` gubi mecze o statusie `TIMED`
+- Status: CZĘŚCIOWO — PR #152 (puste `standings`); `TIMED` ODŁOŻONE — zmiana filtra statusu wymaga weryfikacji na żywym API (używa `weekly_picks`)
+- Miejsce: `src/footstats/scrapers/football_data.py:74-80, 123-126`
+- Kod:
+  ```python
+  if not dane or "standings" not in dane:
+      return None
+  wiersze = []
+  for w in dane["standings"][0]["table"]:
+  ...
+  dane = self.get(f"/competitions/{kod}/matches",
+                  params={"status": "SCHEDULED", "limit": limit})
+  ```
+- Problem: (1) Gdy `/competitions/{kod}/standings` zwróci `{"standings": []}` (przed startem sezonu lub dla rozgrywek bez tabeli), `dane["standings"][0]` rzuca nieprzechwycony `IndexError`. Dodatkowo dla rozgrywek wielogrupowych (`WC`, `EC` w `_LIGI_FALLBACK`) brany jest wyłącznie element `0` bez filtrowania `type == "TOTAL"` i bez pozostałych grup. (2) W football-data.org API v4 mecze z ustaloną datą i godziną kickoffu (cała najbliższa kolejka) mają status `"TIMED"`, podczas gdy `"SCHEDULED"` obejmuje wyłącznie odległe mecze bez potwierdzonej godziny. Zapytanie z samym `status="SCHEDULED"` zamiast `"SCHEDULED,TIMED"` zwraca puste lub niepełne terminy dla najbliższych kolejek.
+- Pewność: wysoka
+
+### G-scrapers-3-9 · `fixtures_fallback.dolacz_kursy` pomija mecze z wartościami `None` w słowniku `odds` i nadpisuje częściowe kursy
+- Status: ODŁOŻONE — ścieżka API-Football, `APISPORTS_ENABLED=0`
+- Miejsce: `src/footstats/scrapers/fixtures_fallback.py:166, 191-193`
+- Kod:
+  ```python
+  braki = [w for w in wyniki if not (w.get("odds") or {})]
+  ...
+  if odds:
+      w["odds"] = odds
+      uzupelnione += 1
+  ```
+- Problem: W przeciwieństwie do `odds_api._niepelne_1x2` (`odds_api.py:194`), warunek `not (w.get("odds") or {})` uznaje słownik z brakującymi wartościami (np. `{"home": None, "draw": None, "away": None}` lub niepełne rynki bez 1X2) za niepusty i całkowicie pomija taki mecz w dociąganiu kursów. Ponadto przypisanie `w["odds"] = odds` nadpisuje cały słownik zamiast uzupełniać wyłącznie brakujące klucze. (Dziś nieaktywne na produkcji: `APISPORTS_ENABLED=0`, a jedyny obecny wołający w `cloud_draft.py:284` działa na meczach z `FixturesFallbackClient`, które nie mają klucza `odds`).
+- Pewność: średnia
+
+---
+
+### P-scrapers-3-1 · Podpięcie `FootballDataSource` (z wynikiem HT) do `results_updater` i cache HTML per-offset w `flashscore_results`
+- Status: ODŁOŻONY
+- Miejsce: `src/footstats/scrapers/results_updater.py:581-605`, `src/footstats/scrapers/flashscore_results.py:84-95`
+- Pomysł: Dodać darmowy `FootballDataSource` (już gotowy w `scrapers/sources/footballdata_source.py` z 6h cache plikowym) do `update_pending` między ESPN a FlashScore, z formatowaniem `;HT:{ht_h}-{ht_a}` gdy dostępne są gole do przerwy. Równolegle dodać w `flashscore_results.py` cache pobranego HTML w pamięci procesu per `offset`, zamiast wykonywać 3× HTTP GET do `flashscore.mobi` dla każdego kolejnego nieznalezionego meczu z tej samej daty.
+- Zysk: Przy `APISPORTS_ENABLED=0` `results_updater` zyskuje źródło sięgające dalej niż 7-dniowy limit FlashScore oraz jedyne darmowe źródło wyników HT (dziś ani ESPN, ani FlashScore nie zwracają HT, więc rynki półczasowe kończą z `tip_correct = NULL`). Cache HTML ścina ruch do FlashScore z `3 × N_nieznalezionych` do maks. 3 żądań na dzień. Mierzalne spadkiem `not_found`, liczbą ocenionych typów HT oraz liczbą requestów HTTP w logach.
+- Koszt/ryzyko: mały — `FootballDataSource` już istnieje i jest używany w rozliczeniach kuponów.
+
+### P-scrapers-3-2 · Wspólny matcher nazw oparty o `normalize_team_name` + klucz z datą dla `odds_api.py` i `clubelo.py`
+- Status: ODŁOŻONY — patrz G-scrapers-3-5/6
+- Miejsce: `src/footstats/scrapers/odds_api.py:197-199, 235-255` oraz `src/footstats/scrapers/clubelo.py:75-112, 163-170`
+- Pomysł: Zastąpić `_norm_ascii` w `odds_api._klucz` i `clubelo.klucz_meczu` przez `normalize_team_name`, w `odds_api.dolacz_kursy_odds_api` włączyć `commence_time[:10]` (z oknem ±1 dzień dla różnic UTC) do klucza dopasowania, a w `clubelo.pobierz_ranking` dodać `@functools.lru_cache` oraz lookup przez `normalize_team_name` w `elo_druzyny`.
+- Zysk: Jednocześnie usuwa kolizję przyszłych meczów tej samej pary w `odds_api` (`G-scrapers-3-5`), eliminuje wielokrotne pobieranie CSV w `elo_druzyny` i skokowo zwiększa pokrycie dopasowań nazw Bzzoiro ↔ ClubElo / The Odds API dla czołowych lig (`Man City`, `Man Utd`, `PSG`, `Bayern`, `Milan`, `Inter`, `Wolves`, `Brighton`). Mierzalne wzrostem `elo_pokrycie` w `cloud_draft` i testem jednostkowym na parach nazw z realnych dostawców.
+- Koszt/ryzyko: mały — `normalize_team_name` ma już testy regresyjne na kolizje klubów i rezerw.
+
+### P-scrapers-3-3 · Jedna stała `DB_ERRORS` i centralna kontrola `apisports_gate` dla wszystkich wywołań AF
+- Status: PRZYJĘTY CZĘŚCIOWO — PR #152 (wspólne `_odpowiedz_af`)
+- Miejsce: `src/footstats/scrapers/results_updater.py:198-362, 627, 646`, `src/footstats/scrapers/source_manager.py:32, 61-67`
+- Pomysł: Wyeksportować jedną krotkę błędów bazowych (`psycopg2.Error`, `sqlite3.Error`, `OSError`, `RuntimeError`) z `utils/db.py` i użyć jej w `results_updater.py` (zamiast ręcznie utrzymywanych kopii w `evening_agent`, `telegram_notify` i `results_updater`), a w `apisports_gate` lub `APIFootball` domknąć bramkę (`wlaczone()` + `zglos_odpowiedz()`) wspólnym helperem używanym również przez `results_updater._fetch_*` i `APIFootball.waliduj()`.
+- Zysk: Usuwa naraz `G-scrapers-3-1`, `G-scrapers-3-2` i `G-scrapers-3-7` i zamyka powtarzającą się klasę błędów (pominięty `psycopg2.Error` lub ominięty `apisports_gate` w pojedynczym wywołaniu). Mierzalne testami jednostkowymi z mockiem `psycopg2.OperationalError` oraz asercją zero requestów HTTP przy `APISPORTS_ENABLED=0`.
+- Koszt/ryzyko: mały — brak zmian zewnętrznych sygnatur, bezpieczne przy wyłączonym API-Football.
+
