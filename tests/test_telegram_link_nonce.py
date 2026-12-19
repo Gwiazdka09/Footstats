@@ -9,7 +9,7 @@ prod Neon (DATABASE_URL).
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -138,7 +138,7 @@ class TestTelegramStartWebhook:
         from footstats import telegram_bot as bot
 
         user_id = _insert_user(db_conn, "kuba")
-        future = (datetime.now() + timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
+        future = (datetime.now(timezone.utc) + timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
         db_conn.execute(
             "UPDATE users SET telegram_link_nonce = ?, telegram_link_nonce_exp = ? WHERE id = ?",
             ("validnonce123", future, user_id),
@@ -179,7 +179,7 @@ class TestTelegramStartWebhook:
         from footstats import telegram_bot as bot
 
         user_id = _insert_user(db_conn, "kuba")
-        past = (datetime.now() - timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S")
+        past = (datetime.now(timezone.utc) - timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S")
         db_conn.execute(
             "UPDATE users SET telegram_link_nonce = ?, telegram_link_nonce_exp = ? WHERE id = ?",
             ("expirednonce", past, user_id),
@@ -203,7 +203,7 @@ class TestTelegramStartWebhook:
         from footstats import telegram_bot as bot
 
         user_id = _insert_user(db_conn, "kuba")
-        future = (datetime.now() + timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
+        future = (datetime.now(timezone.utc) + timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
         db_conn.execute(
             "UPDATE users SET telegram_link_nonce = ?, telegram_link_nonce_exp = ? WHERE id = ?",
             ("onceonly", future, user_id),
@@ -231,7 +231,7 @@ class TestTelegramStartWebhook:
         from footstats import telegram_bot as bot
 
         user_id = _insert_user(db_conn, "kuba")
-        future = (datetime.now() + timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
+        future = (datetime.now(timezone.utc) + timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
         db_conn.execute(
             "UPDATE users SET telegram_link_nonce = ?, telegram_link_nonce_exp = ? WHERE id = ?",
             ("gateskip", future, user_id),

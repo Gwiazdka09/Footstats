@@ -801,7 +801,8 @@ def telegram_link_start(user_id: int = Depends(require_auth)) -> dict:
     from footstats.utils.db import connect
 
     nonce = secrets.token_urlsafe(8)
-    expires_at = (datetime.now() + timedelta(seconds=_NONCE_TTL_SECONDS)).strftime("%Y-%m-%d %H:%M:%S")
+    # UTC — porównuje to bot Telegram, który może chodzić w innej strefie niż API.
+    expires_at = (datetime.now(timezone.utc) + timedelta(seconds=_NONCE_TTL_SECONDS)).strftime("%Y-%m-%d %H:%M:%S")
     with connect() as conn:
         conn.execute(
             "UPDATE users SET telegram_link_nonce = ?, telegram_link_nonce_exp = ? WHERE id = ?",

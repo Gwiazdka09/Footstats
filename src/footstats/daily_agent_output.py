@@ -23,7 +23,6 @@ console = Console()
 log = logging.getLogger(__name__)
 
 LOGS_DIR = Path(__file__).parent.parent.parent / "logs"
-LOGS_DIR.mkdir(exist_ok=True)
 
 
 # ── Separatory / błędy ────────────────────────────────────────────────────────
@@ -69,6 +68,7 @@ def _blad(msg: str):
 def _zapisz_txt(dane: dict, stawka_a: float, stawka_b: float) -> Path:
     """Zapisuje kupon do F:/bot/logs/kupon_YYYY-MM-DD.txt. Zwraca ścieżkę."""
     dzis = datetime.now().strftime("%Y-%m-%d")
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)  # przy zapisie, nie przy imporcie
     sciezka = LOGS_DIR / f"kupon_{dzis}.txt"
 
     linie: list[str] = []
@@ -91,7 +91,7 @@ def _zapisz_txt(dane: dict, stawka_a: float, stawka_b: float) -> Path:
             verified = "✓" if z.get("_verified") else " "
             linie.append(
                 f"  {z.get('nr', '?')}. [{verified}] {z.get('mecz','?')}  |  "
-                f"{z.get('typ','?')}  @{z.get('kurs', 0):.2f}"
+                f"{z.get('typ','?')}  @{(z.get('kurs') or 0):.2f}"
             )
         kurs_l = kupon.get("kurs_laczny", 0) or 0
         wyg    = stawka * kurs_l * 0.88
@@ -105,7 +105,7 @@ def _zapisz_txt(dane: dict, stawka_a: float, stawka_b: float) -> Path:
             ev = row.get("ev_netto", 0) or 0
             linie.append(
                 f"  {i}. {row.get('mecz','?')}  {row.get('typ','?')}  "
-                f"@{row.get('kurs', 0):.2f}  EV={ev:+.1f}%"
+                f"@{(row.get('kurs') or 0):.2f}  EV={ev:+.1f}%"
             )
             uzas = row.get("uzasadnienie", "")
             if uzas:
@@ -132,13 +132,16 @@ def _powiadomienie_windows(tytul: str, tekst: str) -> None:
     """Wyświetla Windows toast notification przez PowerShell (bez dodatkowych pakietów)."""
     if not _jest_windows():
         return  # kontener Linux: brak powershella, pomijamy bez ostrzeżenia
-    ps_script = f"""
+    # Tekst idzie przez zmienne środowiskowe, nie wklejany do skryptu: PowerShell
+    # traktuje też typograficzne ’ ‘ jak apostrof, więc samo podwajanie ' nie chroniło
+    # przed wstrzyknięciem kodu z nazwy drużyny.
+    ps_script = """
 Add-Type -AssemblyName System.Windows.Forms
 $n = New-Object System.Windows.Forms.NotifyIcon
 $n.Icon = [System.Drawing.SystemIcons]::Information
 $n.Visible = $true
-$n.BalloonTipTitle = '{tytul.replace("'", "''")}'
-$n.BalloonTipText  = '{tekst.replace("'", "''")}'
+$n.BalloonTipTitle = $env:FOOTSTATS_TOAST_TYTUL
+$n.BalloonTipText  = $env:FOOTSTATS_TOAST_TEKST
 $n.BalloonTipIcon  = 'Info'
 $n.ShowBalloonTip(8000)
 Start-Sleep -Milliseconds 8500
@@ -150,6 +153,7 @@ $n.Dispose()
             ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            env={**os.environ, "FOOTSTATS_TOAST_TYTUL": tytul, "FOOTSTATS_TOAST_TEKST": tekst},
         )
     except OSError as e:
         console.print(f"[dim]Powiadomienie nieudane: {e.__class__.__name__}: {e}[/dim]")
@@ -178,7 +182,7 @@ def _wyswietl(dane: dict, stawka_a: float, stawka_b: float):
             str(i),
             row.get("mecz", "?"),
             row.get("typ", "?"),
-            f"{row.get('kurs', 0):.2f}",
+            f"{(row.get('kurs') or 0):.2f}",
             f"[{kolor}]{ev:+.1f}%[/{kolor}]",
             row.get("uzasadnienie", ""),
         )
@@ -214,7 +218,7 @@ def _wyswietl(dane: dict, stawka_a: float, stawka_b: float):
                 str(z.get("nr", "")),
                 z.get("mecz", "?"),
                 z.get("typ", "?"),
-                f"{z.get('kurs', 0):.2f}",
+                f"{(z.get('kurs') or 0):.2f}",
                 pct_str,
                 k_str,
                 zrodlo,
