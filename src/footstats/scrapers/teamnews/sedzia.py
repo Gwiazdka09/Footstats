@@ -58,7 +58,11 @@ def statystyki_sedziego(surowy: dict | None) -> dict[str, float | None]:
 
     czerwone = stat.get("redCards") or {}
     suma_czerwonych = czerwone.get("value")
-    if isinstance(suma_czerwonych, (int, float)) and liczba_meczow:
+    # valueType sprawdzany, nie zakladany — perMatch dzielony drugi raz
+    # zanizalby avg_red ~40x (G-scrapers-2-9, Gemini 18.12).
+    if czerwone.get("valueType") == "perMatch" and isinstance(suma_czerwonych, (int, float)):
+        wynik["avg_red"] = float(suma_czerwonych)
+    elif isinstance(suma_czerwonych, (int, float)) and liczba_meczow:
         # `value` to SUMA sezonu — bez tego dzielenia Oliver dostałby avg_red=2.0,
         # czyli dwie czerwone w każdym meczu zamiast 0.037.
         wynik["avg_red"] = round(float(suma_czerwonych) / liczba_meczow, 4)

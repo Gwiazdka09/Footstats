@@ -357,3 +357,14 @@ def test_verbose_false_nie_drukuje(env, capsys):
 
     ru.update_pending(verbose=False)
     assert "Zaktualizowano" not in capsys.readouterr().out
+
+
+def test_blad_bazy_psycopg2_nie_przerywa_reszty(env):
+    """G-scrapers-3-1: psycopg2.Error nie dziedziczy po OSError — przerywał całą pętlę."""
+    import psycopg2
+    env["pending"] = [_pending(mid=1), _pending(mid=2)]
+    env["fixtures_by_date"] = [_fixture()]
+    env["update_blad"] = psycopg2.OperationalError("server closed the connection")
+
+    wynik = ru.update_pending()
+    assert wynik["errors"] == 2
