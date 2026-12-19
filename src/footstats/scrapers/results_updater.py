@@ -19,6 +19,9 @@ from dotenv import load_dotenv
 from footstats.utils.betting import gole_90min_z_fixture
 from footstats.utils.normalize import _norm_ascii, team_similarity
 
+import sqlite3
+
+import psycopg2
 import requests
 
 load_dotenv()
@@ -203,10 +206,26 @@ def _fetch_fixtures(api_key: str, league_id: int, date_str: str) -> list[dict]:
             timeout=15,
         )
         r.raise_for_status()
-        return r.json().get("response", [])
+        return _odpowiedz_af(r.json(), "fixtures")
     except (requests.RequestException, ValueError, KeyError) as e:
         log.warning("API-Football fixtures error (liga=%s, date=%s): %s", league_id, date_str, e)
         return []
+
+
+def _odpowiedz_af(dane: object, co: str) -> list:
+    """Lista `response` z odpowiedzi AF; HTTP 200 z `errors` = brak danych + bramka.
+
+    Blokada konta przychodzi kanalem `errors` przy statusie 200 — bez zgloszenia
+    do bramki kolejne zapytania bilyby z zawieszonego konta (G-scrapers-3-2).
+    """
+    from footstats.core.apisports_gate import zglos_odpowiedz
+    if not isinstance(dane, dict):
+        return []
+    if dane.get("errors"):
+        zglos_odpowiedz(dane)
+        log.warning("API-Football %s: bledy %s", co, dane.get("errors"))
+        return []
+    return dane.get("response") or []
 
 
 def _fetch_fixtures_by_date(api_key: str, date_str: str) -> list[dict]:
@@ -231,7 +250,7 @@ def _fetch_fixtures_by_date(api_key: str, date_str: str) -> list[dict]:
             timeout=15,
         )
         r.raise_for_status()
-        return r.json().get("response", [])
+        return _odpowiedz_af(r.json(), "fixtures")
     except (requests.RequestException, ValueError, KeyError) as e:
         log.warning("API-Football fixtures-by-date error (date=%s): %s", date_str, e)
         return []
@@ -367,7 +386,7 @@ def _fetch_match_events(api_key: str, fixture_id: int) -> list[dict]:
                 "detail": e.get("detail", "?"),
                 "player": e.get("player", {}).get("name", "?"),
             }
-            for e in r.json().get("response", [])
+            for e in _odpowiedz_af(r.json(), "events")
         ]
     except (requests.RequestException, KeyError, TypeError, ValueError) as e:
         log.debug("Match events error (id=%s): %s", fixture_id, e)
@@ -636,7 +655,9 @@ def update_pending(
                             )
                     except (ImportError, OSError, RuntimeError):
                         pass
-                except (OSError, ValueError, RuntimeError) as e:
+                except (OSError, ValueError, RuntimeError, psycopg2.Error, sqlite3.Error) as e:
+                    # Bledy bazy (zerwane polaczenie, lock) tez: jeden zly zapis nie
+                    # moze przerwac rozliczania reszty meczow (G-scrapers-3-1).
                     log.error("Błąd update_result ID=%s: %s", p["id"], e)
                     stats["errors"] += 1
             else:
@@ -655,7 +676,8 @@ def update_pending(
         try:
             from footstats.core.backtest import zwieksz_probe_rozliczenia
             zwieksz_probe_rozliczenia(nieznalezione)
-        except (OSError, ValueError, RuntimeError, ImportError) as e:
+        except (OSError, ValueError, RuntimeError, ImportError,
+                psycopg2.Error, sqlite3.Error) as e:
             log.warning("Nie udało się podbić licznika prób rozliczenia: %s", e)
 
     if verbose:

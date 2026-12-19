@@ -103,9 +103,13 @@ class TestFetch:
             assert TheSportsDBSource(api_key="3").fetch("2026-06-24") == []
 
     def test_cache_unika_drugiego_zapytania(self) -> None:
-        """Drugi fetch tego samego dnia czyta cache — bez ponownego requests.get."""
+        """Drugi fetch zamknietego dnia czyta cache — bez ponownego requests.get.
+        Dzien z meczem NS nie jest cache'owany (G-scrapers-2-1)."""
+        zamkniety = json.dumps({"events": [
+            ev for ev in json.loads(_JSON_PRZYKLAD)["events"] if ev["strStatus"] == "FT"
+        ]})
         with patch("footstats.scrapers.sources.thesportsdb_source.requests.get",
-                   return_value=_mock_response(_JSON_PRZYKLAD)) as mock_get:
+                   return_value=_mock_response(zamkniety)) as mock_get:
             src = TheSportsDBSource(api_key="3")
             src.fetch("2026-06-24")
             src.fetch("2026-06-24")
