@@ -134,7 +134,14 @@ def kursy_zamkniecia(
     if not _norm_ascii(cel_g) or not _norm_ascii(cel_a):
         return None
 
-    sezon = _sezon_z_daty(data)
+    # Znacznik z godzina nigdy nie rownal sie dacie z CSV — cichy None po
+    # pobraniu wszystkich lig (G-scrapers-3-4).
+    data = str(data)[:10]
+    try:
+        sezon = _sezon_z_daty(data)
+    except ValueError:
+        log.warning("kursy_zamkniecia: niepoprawna data %r", data)
+        return None
     for kod_ligi in (kody_lig or list(KODY_LIG)):
         tekst = _csv_ligi(kod_ligi, sezon)
         if not tekst:

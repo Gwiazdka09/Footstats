@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import logging
 
+import requests
+
 from footstats.scrapers.sources.af_source import APIFootballSource
 from footstats.scrapers.sources.footballdata_source import FootballDataSource
 from footstats.scrapers.sources.flashscore_source import FlashScoreSource
@@ -45,10 +47,13 @@ def fetch_all(date: str) -> dict[str, list[MatchData]]:
     for source in get_sources():
         try:
             wynik[source.name] = source.fetch(date)
-        except (KeyError, TypeError, ValueError, AttributeError):
+        except (KeyError, TypeError, ValueError, AttributeError,
+                requests.RequestException, OSError) as e:
             # Dodatkowa siatka bezpieczeństwa — implementacje ResultsSource
             # powinny już być graceful (kontrakt Protocol), ale agregator
-            # nie może paść przez błąd jednego źródła.
+            # nie może paść przez błąd jednego źródła. Głośno: cicha utrata
+            # całego źródła (G-scrapers-2-3, Gemini 18.12).
+            logger.warning("Źródło %s padło dla %s: %r", source.name, date, e)
             wynik[source.name] = []
     return wynik
 
@@ -145,6 +150,19 @@ def consensus_result(home: str, away: str, date: str) -> str | None:
         return None
 
     # Głosy po samym FT — HT to szczegół, nie powód do odrzucenia meczu.
+    # Źródło sprzeczne samo ze sobą (dwa różne wyniki tego meczu) nie głosuje
+    # wcale — inaczej wzmacniałoby kilka wyników naraz (uwaga Sourcery #151).
+    wyniki_zrodla: dict[str, set[tuple]] = {}
+    for m in kandydaci:
+        wyniki_zrodla.setdefault(m.source, set()).add((m.ft_home, m.ft_away))
+    sprzeczne = {z for z, w in wyniki_zrodla.items() if len(w) > 1}
+    if sprzeczne:
+        logger.warning("Zrodla sprzeczne same ze soba dla %s vs %s (%s): %s"
+                       " — pomijam ich glosy", home, away, date, sorted(sprzeczne))
+        kandydaci = [m for m in kandydaci if m.source not in sprzeczne]
+        if not kandydaci:
+            return None
+
     glosy: dict[tuple[int, int], list[MatchData]] = {}
     for m in kandydaci:
         glosy.setdefault((m.ft_home, m.ft_away), []).append(m)  # type: ignore[arg-type]
@@ -156,8 +174,13 @@ def consensus_result(home: str, away: str, date: str) -> str | None:
         )
         logger.warning("Rozjazd zrodel dla %s vs %s (%s): %s", home, away, date, opis)
 
-        najliczniejsze = sorted(glosy.values(), key=len, reverse=True)
-        if len(najliczniejsze[0]) == len(najliczniejsze[1]):
+        # Głos = unikalne ŹRÓDŁO, nie wpis: dubel jednego źródła nie może
+        # przegłosować innego 2:1 (G-scrapers-2-3, Gemini 18.12).
+        def _zrodla(grupa: list[MatchData]) -> int:
+            return len({m.source for m in grupa})
+
+        najliczniejsze = sorted(glosy.values(), key=_zrodla, reverse=True)
+        if _zrodla(najliczniejsze[0]) == _zrodla(najliczniejsze[1]):
             logger.warning(
                 "Rozjazd nierozstrzygniety dla %s vs %s — nie rozliczam, "
                 "kupon zostaje otwarty", home, away,
