@@ -128,3 +128,17 @@ def test_consensus_zrodlo_sprzeczne_nie_glosuje(monkeypatch):
     monkeypatch.setattr(ag, "fetch_all", lambda date: dane)
     # bez espn: 1-0 (fd) vs 2-0 (tsdb) = remis głosów → brak rozstrzygnięcia
     assert ag.consensus_result("Lech", "Legia", "2026-12-18") is None
+
+
+# Log awarii TheSportsDB nie może zawierać klucza API (jest w ścieżce URL).
+def test_tsdb_log_bez_klucza(monkeypatch, caplog):
+    from footstats.scrapers.sources import thesportsdb_source as t
+    src = t.TheSportsDBSource.__new__(t.TheSportsDBSource)
+    src._api_key = "TAJNY123"
+
+    def _boom(date):
+        raise requests.ConnectionError("https://x/api/v1/json/TAJNY123/eventsday.php")
+    monkeypatch.setattr(src, "_pobierz_json", _boom)
+    assert src.fetch("2026-12-18") == []
+    assert "TAJNY123" not in caplog.text
+    assert "ConnectionError" in caplog.text

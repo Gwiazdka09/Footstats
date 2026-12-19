@@ -80,7 +80,11 @@ class TheSportsDBSource:
             return mecze
         except (requests.RequestException, OSError, ValueError, KeyError, TypeError) as e:
             # WARNING: awaria zrodla nie moze wygladac jak dzien bez meczow.
-            log.warning("thesportsdb: błąd pobierania/parsowania dla %s: %r", date, e)
+            # Bez repr wyjatku: klucz API siedzi w sciezce URL, a requests wkleja URL
+            # do komunikatu — logujemy tylko typ i status HTTP.
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            log.warning("thesportsdb: błąd pobierania/parsowania dla %s: %s (HTTP %s)",
+                        date, type(e).__name__, status)
             return []
 
     def _pobierz_json(self, date: str) -> dict | None:
