@@ -8,6 +8,7 @@ try:
     from playwright.sync_api import Error as PlaywrightError, sync_playwright
 except ImportError:
     PlaywrightError = RuntimeError
+    sync_playwright = None
 
 from footstats.scrapers.referee_db import upsert_referee
 
@@ -26,17 +27,22 @@ COUNTRY_MAP = {
 
 def fetch_referees_zawodtyper() -> None:
     """Fetch referee stats from zawodtyper.pl using Playwright (sync)."""
+    if sync_playwright is None:
+        # Bez Playwrighta wcześniej leciał NameError, którego wołający nie łapał.
+        logger.warning("[ZawodTyper] playwright niedostępny — pomijam sędziów")
+        return
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
-            page = browser.new_page()
-
-            logger.info(f"[ZawodTyper] Ładuję stronę: {ZAWODTYPER_URL} ...")
-            page.goto(ZAWODTYPER_URL, timeout=30000)
-            page.wait_for_timeout(3000) # Czekamy na Vue.js/React hydration
-
-            content = page.content()
-            browser.close()
+            try:
+                page = browser.new_page()
+                logger.info(f"[ZawodTyper] Ładuję stronę: {ZAWODTYPER_URL} ...")
+                page.goto(ZAWODTYPER_URL, timeout=30000)
+                page.wait_for_timeout(3000)  # Czekamy na Vue.js/React hydration
+                content = page.content()
+            finally:
+                # Zamykamy także po timeoucie — wcześniej przeglądarka zostawała otwarta.
+                browser.close()
 
             soup = BeautifulSoup(content, "html.parser")
             tables = soup.find_all("table")
@@ -73,8 +79,10 @@ def fetch_referees_zawodtyper() -> None:
                                     "country": country,
                                     "avg_yellow": round(y / m, 2),
                                     "avg_red": round(r / m, 3),
-                                    "avg_goals": 0.0, # Zawodtyper nie podaje
-                                    "home_win_pct": 0.0,
+                                    # Zawodtyper nie podaje — None, żeby nie
+                                    # nadpisać zerem wartości z innego źródła.
+                                    "avg_goals": None,
+                                    "home_win_pct": None,
                                     "n_matches": m
                                 }
                                 upsert_referee(name, stats)
