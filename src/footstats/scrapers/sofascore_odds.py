@@ -23,6 +23,7 @@ from footstats.utils.paths import katalog_cache
 from typing import Optional
 
 from footstats.scrapers.form_scraper import (
+    sofascore_zablokowany,
     PLAYWRIGHT_OK,
     _sofa_fetch,
     _sofa_session,
@@ -220,6 +221,10 @@ def fetch_odds(home: str, away: str, data: str, page=None) -> Optional[dict]:
     """
     if not PLAYWRIGHT_OK:
         logger.info("[SofaScoreOdds] Playwright niedostępny — pomijam fallback kursów")
+        return None
+    if sofascore_zablokowany():
+        # Blokada IP w tym procesie — kolejne zapytania skończą się tym samym 403.
+        logger.info("[SofaScoreOdds] SofaScore zablokowany — pomijam fallback kursów")
         return None
 
     own_session = page is None
