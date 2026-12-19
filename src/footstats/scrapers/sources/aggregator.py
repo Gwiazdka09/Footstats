@@ -150,6 +150,19 @@ def consensus_result(home: str, away: str, date: str) -> str | None:
         return None
 
     # Głosy po samym FT — HT to szczegół, nie powód do odrzucenia meczu.
+    # Źródło sprzeczne samo ze sobą (dwa różne wyniki tego meczu) nie głosuje
+    # wcale — inaczej wzmacniałoby kilka wyników naraz (uwaga Sourcery #151).
+    wyniki_zrodla: dict[str, set[tuple]] = {}
+    for m in kandydaci:
+        wyniki_zrodla.setdefault(m.source, set()).add((m.ft_home, m.ft_away))
+    sprzeczne = {z for z, w in wyniki_zrodla.items() if len(w) > 1}
+    if sprzeczne:
+        logger.warning("Zrodla sprzeczne same ze soba dla %s vs %s (%s): %s"
+                       " — pomijam ich glosy", home, away, date, sorted(sprzeczne))
+        kandydaci = [m for m in kandydaci if m.source not in sprzeczne]
+        if not kandydaci:
+            return None
+
     glosy: dict[tuple[int, int], list[MatchData]] = {}
     for m in kandydaci:
         glosy.setdefault((m.ft_home, m.ft_away), []).append(m)  # type: ignore[arg-type]

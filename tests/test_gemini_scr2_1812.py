@@ -74,11 +74,13 @@ def test_tsdb_nie_cacheuje_zepsutego_jsona(monkeypatch, tmp_path):
 
 
 def test_tsdb_cacheuje_dzien_zamkniety(monkeypatch, tmp_path):
-    src, t = _tsdb(monkeypatch, tmp_path, json.dumps({"events": [{"strStatus": "Match Finished"}]}))
+    src, t = _tsdb(monkeypatch, tmp_path, json.dumps({"events": [{"strStatus": "Match Finished",
+                                                                       "intHomeScore": "1", "intAwayScore": "0"}]}))
     src._api_key = "3"
     if "Match Finished" not in t._STATUSY_ZAKONCZONE:
         status = next(iter(t._STATUSY_ZAKONCZONE))
-        src2, _ = _tsdb(monkeypatch, tmp_path, json.dumps({"events": [{"strStatus": status}]}))
+        src2, _ = _tsdb(monkeypatch, tmp_path, json.dumps({"events": [{"strStatus": status,
+                                                                  "intHomeScore": "1", "intAwayScore": "0"}]}))
         src2._api_key = "3"
         src2._pobierz_json("2026-12-18")
     else:
@@ -106,3 +108,23 @@ def test_sedzia_red_per_match(monkeypatch):
         "redCards": {"value": 0.1, "valueType": "perMatch"},
     })
     assert wynik["avg_red"] == 0.1
+
+
+# Sourcery #151: FT bez wyniku nie trafia do cache.
+def test_tsdb_nie_cacheuje_ft_bez_wyniku(monkeypatch, tmp_path):
+    status = "FT"
+    src, t = _tsdb(monkeypatch, tmp_path, json.dumps(
+        {"events": [{"strStatus": status, "intHomeScore": None, "intAwayScore": None}]}))
+    src._api_key = "3"
+    src._pobierz_json("2026-12-18")
+    assert not (tmp_path / "2026-12-18.json").exists()
+
+
+# Sourcery #151: źródło sprzeczne samo ze sobą nie głosuje.
+def test_consensus_zrodlo_sprzeczne_nie_glosuje(monkeypatch):
+    from footstats.scrapers.sources import aggregator as ag
+    dane = {"espn": [_m("espn", 1, 0), _m("espn", 2, 0)],
+            "tsdb": [_m("tsdb", 2, 0)], "fd": [_m("fd", 1, 0)]}
+    monkeypatch.setattr(ag, "fetch_all", lambda date: dane)
+    # bez espn: 1-0 (fd) vs 2-0 (tsdb) = remis głosów → brak rozstrzygnięcia
+    assert ag.consensus_result("Lech", "Legia", "2026-12-18") is None

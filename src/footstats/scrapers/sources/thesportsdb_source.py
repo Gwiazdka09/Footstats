@@ -78,8 +78,9 @@ class TheSportsDBSource:
                 if match is not None:
                     mecze.append(match)
             return mecze
-        except (requests.RequestException, OSError, ValueError, KeyError, TypeError):
-            log.debug("thesportsdb: błąd pobierania/parsowania dla %s", date)
+        except (requests.RequestException, OSError, ValueError, KeyError, TypeError) as e:
+            # WARNING: awaria zrodla nie moze wygladac jak dzien bez meczow.
+            log.warning("thesportsdb: błąd pobierania/parsowania dla %s: %r", date, e)
             return []
 
     def _pobierz_json(self, date: str) -> dict | None:
@@ -101,6 +102,8 @@ class TheSportsDBSource:
         events = (dane or {}).get("events") if isinstance(dane, dict) else None
         if events and all(
             isinstance(ev, dict) and (ev.get("strStatus") or "").strip() in _STATUSY_ZAKONCZONE
+            and ev.get("intHomeScore") not in (None, "")
+            and ev.get("intAwayScore") not in (None, "")
             for ev in events
         ):
             cache_path.parent.mkdir(parents=True, exist_ok=True)
