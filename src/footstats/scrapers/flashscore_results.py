@@ -45,6 +45,9 @@ def get_match_result(
     """
     Pobiera wynik meczu ze FlashScore (mobi).
     """
+    # Sama data: znacznik ze strefa ("...Z") dawal datetime ze strefa, a odjecie
+    # od naiwnego `today` rzucalo TypeError (G-scrapers-3-3).
+    match_date = str(match_date)[:10]
     try:
         date_obj = datetime.fromisoformat(match_date)
     except ValueError:
@@ -53,7 +56,12 @@ def get_match_result(
 
     # Cache check
     if cache_enabled:
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        try:
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            log.warning("Cache Flashscore niedostepny (%s) — pobieram bez cache", e)
+            cache_enabled = False
+    if cache_enabled:
         cache_file = CACHE_DIR / f"{match_date}.json"
         if cache_file.exists():
             try:
