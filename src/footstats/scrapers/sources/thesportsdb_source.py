@@ -78,8 +78,13 @@ class TheSportsDBSource:
                 if match is not None:
                     mecze.append(match)
             return mecze
-        except (requests.RequestException, OSError, ValueError, KeyError, TypeError):
-            log.debug("thesportsdb: błąd pobierania/parsowania dla %s", date)
+        except (requests.RequestException, OSError, ValueError, KeyError, TypeError) as e:
+            # WARNING: awaria zrodla nie moze wygladac jak dzien bez meczow.
+            # Bez repr wyjatku: klucz API siedzi w sciezce URL, a requests wkleja URL
+            # do komunikatu — logujemy tylko typ i status HTTP.
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            log.warning("thesportsdb: błąd pobierania/parsowania dla %s: %s (HTTP %s)",
+                        date, type(e).__name__, status)
             return []
 
     def _pobierz_json(self, date: str) -> dict | None:
@@ -94,10 +99,20 @@ class TheSportsDBSource:
         resp = requests.get(url, params={"d": date[:10], "s": "Soccer"}, timeout=12)
         resp.raise_for_status()
         tekst = resp.text
+        dane = json.loads(tekst)  # PRZED zapisem — zepsuta odpowiedz nie zatruwa cache
 
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        cache_path.write_text(tekst, encoding="utf-8")
-        return json.loads(tekst)
+        # Cache tylko gdy dzien jest zamkniety: mecze NS/w trakcie zamrazalyby
+        # brak wyniku na 6 h (G-scrapers-2-1, blizniak G-scrapers-1-7 z ESPN).
+        events = (dane or {}).get("events") if isinstance(dane, dict) else None
+        if events and all(
+            isinstance(ev, dict) and (ev.get("strStatus") or "").strip() in _STATUSY_ZAKONCZONE
+            and ev.get("intHomeScore") not in (None, "")
+            and ev.get("intAwayScore") not in (None, "")
+            for ev in events
+        ):
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            cache_path.write_text(tekst, encoding="utf-8")
+        return dane
 
     def _cache_path(self, date: str) -> Path:
         """Ścieżka pliku cache JSON dla danego dnia."""

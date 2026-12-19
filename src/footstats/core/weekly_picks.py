@@ -22,7 +22,7 @@ from footstats.config import (
 )
 from footstats.core.poisson import predict_match
 from footstats.scrapers.bzzoiro import BzzoiroClient, _bzz_parse_prob
-from footstats.export.pdf_font import _pdf, PDF_FONT, PDF_FONT_BOLD, FONT_OK
+from footstats.export.pdf_font import _pdf, _pdf_xml, PDF_FONT, PDF_FONT_BOLD, FONT_OK
 
 #  MODUL 13c – PEWNIACZKI TYGODNIA – MULTI-LIGA  (v2.7.1)
 # ================================================================
@@ -536,8 +536,8 @@ def eksportuj_pdf_pewniaczki(
     n_m   = len(pewniaczki) - n_p
     ligi  = sorted(set(x["liga"] for x in pewniaczki))
 
-    story.append(Paragraph(_pdf(f"FootStats {VERSION}  |  Pewniaczki Tygodnia"), s_tit))
-    story.append(Paragraph(_pdf(
+    story.append(Paragraph(_pdf_xml(f"FootStats {VERSION}  |  Pewniaczki Tygodnia"), s_tit))
+    story.append(Paragraph(_pdf_xml(
         f"Okres: {datetime.now().strftime('%d.%m.%Y')} – "
         f"{(datetime.now() + timedelta(days=PEWNIACZEK_DNI)).strftime('%d.%m.%Y')}  "
         f"|  Min. szansa: {prog:.0f}%  "
@@ -547,7 +547,7 @@ def eksportuj_pdf_pewniaczki(
     ), s_sub))
     story.append(HRFlowable(width="100%", thickness=2,
                             color=colors.HexColor("#1a5276"), spaceAfter=6))
-    story.append(Paragraph(_pdf(
+    story.append(Paragraph(_pdf_xml(
         "[P]=Poisson (historia meczow + H2H)  "
         "[M]=ML CatBoost Bzzoiro  "
         "★★★=90%+  ★★=80-89%  ★=75-79%"
@@ -555,7 +555,7 @@ def eksportuj_pdf_pewniaczki(
     story.append(Spacer(1, 0.3*cm))
 
     # ── Tabela zbiorcza ──────────────────────────────────────────
-    story.append(Paragraph(_pdf("Przeglad Pewniakow"), s_h1))
+    story.append(Paragraph(_pdf_xml("Przeglad Pewniakow"), s_h1))
     nagl = [_pdf(x) for x in ["Nr","Data/Godz","Mecz","Liga","Wyn.","Najlepszy typ","Szan.","M"]]
     rows = [nagl]
     for idx, p in enumerate(pewniaczki, 1):
@@ -590,7 +590,7 @@ def eksportuj_pdf_pewniaczki(
 
     # ── Szczegoly meczow ─────────────────────────────────────────
     story.append(PageBreak())
-    story.append(Paragraph(_pdf("Szczegolowa Analiza Pewniakow"), s_h1))
+    story.append(Paragraph(_pdf_xml("Szczegolowa Analiza Pewniakow"), s_h1))
 
     for i, p in enumerate(pewniaczki, 1):
         pred   = p.get("pred", {})
@@ -599,7 +599,7 @@ def eksportuj_pdf_pewniaczki(
 
         story.append(HRFlowable(width="100%", thickness=0.7,
                                 color=colors.HexColor("#aed6f1"), spaceAfter=3))
-        story.append(Paragraph(_pdf(
+        story.append(Paragraph(_pdf_xml(
             f"#{i}  {g} vs {a}  |  {p['liga']}  |  {p['data']} {p['godzina']}  |  {met}"
         ), s_h2))
 
@@ -607,7 +607,7 @@ def eksportuj_pdf_pewniaczki(
         lam = ""
         if p["metoda"] == "POISSON" and pred.get("lambda_g") not in (None,"–"):
             lam = f"  λG={pred['lambda_g']} λA={pred['lambda_a']}"
-        story.append(Paragraph(_pdf(
+        story.append(Paragraph(_pdf_xml(
             f"Typowany wynik: {_wynik_txt(pred.get('wynik_g', '?'), pred.get('wynik_a', '?'), '?')}{lam}  "
             f"|  Pewnosc modelu: {pred.get('pewnosc','–')}%"
         ), s_bod))
@@ -631,7 +631,7 @@ def eksportuj_pdf_pewniaczki(
 
         # Ikony czynnikow (tylko Poisson)
         if p.get("ikony"):
-            story.append(Paragraph(_pdf(f"Czynniki: {p['ikony']}"), s_ml))
+            story.append(Paragraph(_pdf_xml(f"Czynniki: {p['ikony']}"), s_ml))
 
         # Cross-walidacja ML + kursy
         if p.get("bzz_info"):
@@ -639,16 +639,16 @@ def eksportuj_pdf_pewniaczki(
             if cross.get("opis"):
                 sty = s_ok if cross.get("zgodnosc") else s_war
                 pfx = "OK " if cross.get("zgodnosc") else "ROZN. "
-                story.append(Paragraph(_pdf(pfx + cross["opis"][:100]), sty))
+                story.append(Paragraph(_pdf_xml(pfx + cross["opis"][:100]), sty))
             odds = p["bzz_info"].get("odds")
             if isinstance(odds, dict):
-                story.append(Paragraph(_pdf(
+                story.append(Paragraph(_pdf_xml(
                     f"Kursy: 1={odds.get('home','–')}  "
                     f"X={odds.get('draw','–')}  2={odds.get('away','–')}"
                 ), s_ml))
         elif isinstance(pred.get("odds"), dict):
             odds = pred["odds"]
-            story.append(Paragraph(_pdf(
+            story.append(Paragraph(_pdf_xml(
                 f"Kursy: 1={odds.get('home','–')}  "
                 f"X={odds.get('draw','–')}  2={odds.get('away','–')}"
             ), s_ml))
@@ -658,7 +658,7 @@ def eksportuj_pdf_pewniaczki(
     # Stopka
     story.append(Spacer(1, 0.4*cm))
     story.append(HRFlowable(width="100%", thickness=0.8, color=colors.grey))
-    story.append(Paragraph(_pdf(
+    story.append(Paragraph(_pdf_xml(
         f"FootStats {VERSION}  |  Wygenerowano: "
         f"{datetime.now().strftime('%d.%m.%Y %H:%M')}  |  "
         "TYLKO DO UZYTKU ANALITYCZNEGO – nie stanowi porady inwestycyjnej"

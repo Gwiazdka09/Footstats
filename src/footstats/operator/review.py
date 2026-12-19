@@ -44,8 +44,8 @@ def review_coupons(
         stake = float(coupon.get("stake_pln") or 10)
         contexts = []
         for leg in legs:
-            home = leg.get("home") or ""
-            away = leg.get("away") or ""
+            home = leg.get("home") or leg.get("gospodarz", "")
+            away = leg.get("away") or leg.get("goscie", "")
             liga = leg.get("liga", "")
             try:
                 ctx = get_match_context(home, away, liga)
@@ -55,16 +55,19 @@ def review_coupons(
                 contexts.append({"home": home, "away": away, "error": str(exc)})
 
         picks = _picks_text(legs, stake)
+        ai_ok = True
         try:
             ai_text = ai_sprawdz_kupon(picks, stawka=stake)
         except Exception as exc:  # noqa: BLE001 — AI SDK raises varied error types
             ai_text = f"Groq error: {exc}"
+            ai_ok = False
 
         results.append({
             "coupon_id": cid,
             "legs_count": len(legs),
             "contexts": contexts,
             "ai_review": ai_text,
+            "ai_ok": ai_ok,
             "revised_note": "See ai_review for suggested changes.",
         })
     return results
@@ -81,7 +84,10 @@ def append_review_to_coupon(coupon_id: int, review_text: str, user_id: int) -> N
         ).fetchone()
         if not row:
             return
-        new_reason = (row["groq_reasoning"] or "") + snippet
+        dotychczas = row["groq_reasoning"] or ""
+        if snippet in dotychczas:
+            return  # ta sama recenzja juz dopisana — bez duplikatow (G-operator-5)
+        new_reason = dotychczas + snippet
         conn.execute(
             "UPDATE coupons SET groq_reasoning = ? WHERE id = ?",
             (new_reason, coupon_id),
