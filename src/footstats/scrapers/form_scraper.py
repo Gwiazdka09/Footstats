@@ -28,10 +28,13 @@ from typing import Optional
 from urllib.parse import quote
 
 try:
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import Error as PWError, sync_playwright
     PLAYWRIGHT_OK = True
 except ImportError:
     PLAYWRIGHT_OK = False
+
+    class PWError(Exception):  # type: ignore[no-redef]
+        """Zastępnik, gdy playwright nie jest zainstalowany."""
     logger.info("[FormScraper] UWAGA: playwright niedostępny, zainstaluj: pip install playwright && playwright install chromium")
 
 SOFA_BASE = "https://api.sofascore.com/api/v1"
@@ -117,10 +120,12 @@ def _sofa_fetch(page, path: str) -> Optional[dict]:
         # JSON jest w <pre> lub bezpośrednio w body
         try:
             content = page.inner_text("pre")
-        except (ValueError, RuntimeError, AttributeError):
+        except (ValueError, RuntimeError, AttributeError, PWError):
             content = page.evaluate("() => document.body.innerText")
         return json.loads(content)
-    except (json.JSONDecodeError, RuntimeError, OSError) as e:
+    except (json.JSONDecodeError, RuntimeError, OSError, PWError) as e:
+        # PWError (w tym TimeoutError Playwrighta) dziedziczy tylko po Exception —
+        # bez niego timeout nawigacji wywracał całe wzbogacanie formy.
         logger.info(f"[SofaScore] Wyjątek {path}: {e}")
         return None
 
@@ -158,6 +163,10 @@ def _sofa_session():
         page = ctx.new_page()
         ok = True
         return p, browser, page
+    except PWError as e:
+        # Brak przeglądarki / timeout startu — wołający dostaje None jak przy braku playwright.
+        logger.info(f"[SofaScore] Nie udało się uruchomić przeglądarki: {e}")
+        return None
     finally:
         # Wyjatek przy launch/new_context → driver wystartowany ale nieoddany
         # callerowi → bez stop() wycieka proces node. Sprzataj sami.
@@ -195,6 +204,10 @@ def find_team_id(team_name: str, page=None) -> Optional[int]:
                 items.extend(group.get("hits", []))
 
         for item in items:
+            # Wyszukiwarka zwraca też zawodników i turnieje (z tym samym sportem) —
+            # ID zawodnika brane za ID drużyny dawało pustą albo cudzą formę.
+            if item.get("type") not in (None, "team"):
+                continue
             entity = item.get("entity", item)  # czasem entity jest bezpośrednio
             sport = entity.get("sport", {})
             if sport.get("slug") == "football":
@@ -454,7 +467,7 @@ def get_form_flashscore(team_name: str, page=None) -> Optional[dict]:
             except (KeyError, ValueError, TypeError, AttributeError):
                 continue
 
-    except (json.JSONDecodeError, RuntimeError, OSError) as e:
+    except (json.JSONDecodeError, RuntimeError, OSError, PWError) as e:
         logger.info(f"[FlashScore] Błąd: {e}")
         return None
     finally:
@@ -563,12 +576,22 @@ def pobierz_forme_meczu(team_home: str, team_away: str) -> dict:
 
     # H2H
     h2h = []
+    from footstats.utils.normalize import (
+        PROG_DOPASOWANIA_MECZU,
+        normalize_team_name,
+        team_similarity,
+    )
+
     away_id = away_data.get("team_id")
-    away_low = team_away.lower()
+    away_norm = normalize_team_name(team_away)
     for m in home_data.get("matches", []):
         opp = m.get("opponent", "")
         opp_id = m.get("opponent_id")
-        if (away_id and opp_id == away_id) or away_low[:6] in opp.lower():
+        # Po podobieństwie nazw, nie po 6-znakowym prefiksie: "Wisla Krakow"
+        # i "Wisla Plock" dzieliły prefiks i trafiały do H2H jako jeden rywal.
+        if (away_id and opp_id == away_id) or (
+            opp and team_similarity(away_norm, normalize_team_name(opp)) >= PROG_DOPASOWANIA_MECZU
+        ):
             h2h.append({**m, "perspective": team_home})
 
     return {"home": home_data, "away": away_data, "h2h": h2h}

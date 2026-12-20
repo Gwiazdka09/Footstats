@@ -1405,6 +1405,346 @@ Przejrzane pliki (8): `src/footstats/scrapers/results_updater.py` (666), `src/fo
 - Koszt/ryzyko: mały — brak zmian zewnętrznych sygnatur, bezpieczne przy wyłączonym API-Football.
 
 
+## scrapers-4 (2026-12-19)
+
+Przejrzane pliki (4): [form_scraper.py](file:///F:/bot/Footstats/src/footstats/scrapers/form_scraper.py) (649), [api_football.py](file:///F:/bot/Footstats/src/footstats/scrapers/api_football.py) (624), [understat_xg.py](file:///F:/bot/Footstats/src/footstats/scrapers/understat_xg.py) (490), [enriched.py](file:///F:/bot/Footstats/src/footstats/scrapers/enriched.py) (397).
+Pliki nieprzeczytane: brak (wszystkie 4 pliki z zakresu `scrapers-4` przeczytane).
+
+### G-scrapers-4-1 · Nieprzechwycone wyjątki Playwright (`PWTimeout`/`PWError`) w `form_scraper.py` wywalają pipeline i psują fallback `<pre>`
+- Status: NAPRAWIONE — PR #153 (`PWError` łapany w `_sofa_fetch`, FlashScore i `_sofa_session`; timeout nie wywraca wzbogacania formy)
+- Miejsce: [form_scraper.py:109-125](file:///F:/bot/Footstats/src/footstats/scrapers/form_scraper.py#L109-L125) oraz [form_scraper.py:413,457-459](file:///F:/bot/Footstats/src/footstats/scrapers/form_scraper.py#L413-L459) (import w [form_scraper.py:30-31](file:///F:/bot/Footstats/src/footstats/scrapers/form_scraper.py#L30-L31))
+- Kod:
+  ```python
+  try:
+      content = page.inner_text("pre")
+  except (ValueError, RuntimeError, AttributeError):
+      content = page.evaluate("() => document.body.innerText")
+  return json.loads(content)
+  except (json.JSONDecodeError, RuntimeError, OSError) as e:
+  ```
+- Problem: `playwright.sync_api.Error` i `playwright.sync_api.TimeoutError` dziedziczą bezpośrednio po `Exception`, **nie** po `RuntimeError`, `OSError` ani `ValueError` (por. [browser_fetch.py:34-36](file:///F:/bot/Footstats/src/footstats/scrapers/browser_fetch.py#L34-L36), który importuje je jawnie). Skutki na produkcji: (1) Gdy odpowiedź SofaScore nie ma elementu `<pre>`, `page.inner_text("pre")` po 30 s rzuca Playwright `TimeoutError`, więc fallback `document.body.innerText` (`:121`) nigdy się nie uruchamia, a wyjątek ucieka z `_sofa_fetch`. (2) Gdy `page.goto(..., timeout=12000)` w `_sofa_fetch` albo `page.goto(..., timeout=20000)` w `get_form_flashscore` (`:413`) przekroczy timeout lub dostanie błąd sieci (`net::ERR_*`), wyjątek Playwright omija `except (json.JSONDecodeError, RuntimeError, OSError)` (`:123` i `:457`), pomija fallback na FlashScore w `pobierz_forme()` i ucieka z `pobierz_forme_meczu()` do `_wzbogac_forme_top()` ([daily_phases.py:201,225](file:///F:/bot/Footstats/src/footstats/core/daily_phases.py#L201-L225)), gdzie `except (AttributeError, TypeError, KeyError)` również go nie łapie — pojedynczy timeout FlashScore przerywa cały krok dziennego agenta.
+- Pewność: wysoka
+
+### G-scrapers-4-2 · `find_team_id` nie filtruje typu encji ani nazwy w SofaScore, a H2H w `pobierz_forme_meczu` dopasowuje rywala 6-znakowym prefiksem
+- Status: NAPRAWIONE — PR #153 (pomijanie wyników `type != team`; H2H po `team_similarity` zamiast prefiksu)
+- Miejsce: [form_scraper.py:197-206](file:///F:/bot/Footstats/src/footstats/scrapers/form_scraper.py#L197-L206) oraz [form_scraper.py:565-573](file:///F:/bot/Footstats/src/footstats/scrapers/form_scraper.py#L565-L573)
+- Kod:
+  ```python
+  for item in items:
+      entity = item.get("entity", item)  # czasem entity jest bezpośrednio
+      sport = entity.get("sport", {})
+      if sport.get("slug") == "football":
+          tid = entity.get("id")
+  # :571
+  if (away_id and opp_id == away_id) or away_low[:6] in opp.lower():
+  ```
+- Problem: (1) Endpoint `/search/all` w SofaScore zwraca razem drużyny, zawodników, rozgrywki, mecze i rezerwy — wszystkie z `sport.slug == "football"`. W przeciwieństwie do `_najlepsza_druzyna` dla FlashScore (`:335-342`), `find_team_id` nie sprawdza ani `item.get("type") == "team"`, ani podobieństwa nazwy, keszując na 6h pierwszy obiekt z `football` (co prowadzi do 404 na `/team/{tid}/events/last/0` lub pobrania formy i kontuzji rezerw/kobiet/obcego klubu). (2) W `pobierz_forme_meczu` na aktywnej w Cloud Run ścieżce FlashScore pola `team_id` i `opponent_id` są zawsze puste (`:446-452`), więc H2H opiera się wyłącznie na `away_low[:6] in opp.lower()` — ten sam błąd prefiksowy, który naprawiono wyżej w `:433-437`: `"Manchester City"[:6]` (`"manche"`) dopasowuje `"Manchester United"`, `"Wisla Plock"[:6]` (`"wisla "`) dopasowuje `"Wisla Krakow"`, a pusty `team_away=""` dopasowuje każdy mecz gospodarza jako H2H.
+- Pewność: wysoka
+
+### G-scrapers-4-3 · `APIFootball.waliduj()` omija bramkę `apisports_gate` (wysyła HTTP przy `APISPORTS_ENABLED=0`) i nie zatrzaskuje jej przy blokadzie konta
+- Status: ODŁOŻONE — `APISPORTS_ENABLED=0` na prod, `waliduj` wołane tylko z CLI/SourceManager; wrócić przy ponownym włączeniu AF
+- Miejsce: [api_football.py:68-87](file:///F:/bot/Footstats/src/footstats/scrapers/api_football.py#L68-L87) (por. [api_football.py:157-161,211-213](file:///F:/bot/Footstats/src/footstats/scrapers/api_football.py#L157-L213) oraz [source_manager.py:32,61-62](file:///F:/bot/Footstats/src/footstats/scrapers/source_manager.py#L32-L62))
+- Kod:
+  ```python
+  def waliduj(self) -> tuple[bool, str]:
+      try:
+          r = requests.get(f"{self.BASE}/status",
+                           headers=self.headers, timeout=15)
+          ...
+          blad = _blad_konta(surowe)
+          if blad:
+              self._valid = False
+              return False, blad
+  ```
+- Problem: W przeciwieństwie do `_get()` (`:157-161`), metoda `waliduj()` w ogóle nie sprawdza `apisports_gate.wlaczone()`. Gdy `SourceManager` (`source_manager.py:32,62` tworzy `APIFootball` wprost z kluczy bez bramki) lub inny kod wywoła `waliduj()` przy produkcyjnym `APISPORTS_ENABLED=0` albo po zatrzaśnięciu bramki, do `v3.football.api-sports.io/status` mimo wyłącznika idzie żywy request HTTP. Ponadto, gdy `/status` zwróci zawieszenie konta (`errors.access`), `waliduj()` wykrywa błąd przez `_blad_konta(surowe)`, ale nie wywołuje `apisports_gate.zglos_odpowiedz(surowe)` — zatrzask `_ZAWIESZONE` zostaje otwarty dla dalszych zapytań w procesie (wbrew kontraktowi [apisports_gate.py:97](file:///F:/bot/Footstats/src/footstats/core/apisports_gate.py#L97)).
+- Pewność: wysoka
+
+### G-scrapers-4-4 · Reguła `sezon = year if month > 6 else year - 1` psuje ligi kalendarzowe (`MLS`, `Brasileirao`), a `tabela_liga` nie łapie `TypeError` na `null`
+- Status: ODŁOŻONE — AF wyłączone na prod; reguła sezonu dotyczy tylko ścieżki AF
+- Miejsce: [api_football.py:270-271](file:///F:/bot/Footstats/src/footstats/scrapers/api_football.py#L270-L271), [api_football.py:302-303](file:///F:/bot/Footstats/src/footstats/scrapers/api_football.py#L302-L303), [api_football.py:330-337](file:///F:/bot/Footstats/src/footstats/scrapers/api_football.py#L330-L337), [api_football.py:378](file:///F:/bot/Footstats/src/footstats/scrapers/api_football.py#L378)
+- Kod:
+  ```python
+  if sezon is None:
+      sezon = datetime.now().year if datetime.now().month > 6 else datetime.now().year - 1
+  # :335-337
+  try:
+      tabela = dane["response"][0]["league"]["standings"][0]
+  except (IndexError, KeyError) as e:
+  ```
+- Problem: W `_APISPORTS_LIGI` (`:40,42`) figurują ligi o sezonie kalendarzowym wiosna–jesień: Brasileirao (`71`) i MLS (`253`). W miesiącach styczeń–czerwiec (`month <= 6`) wszystkie cztery metody (`wyniki_liga`, `nadchodzace_liga`, `tabela_liga`, `kandydaci_liga`) odpytują `season = year - 1` (zakończony sezon z zeszłego roku), przez co `nadchodzace_liga`/`kandydaci_liga` ze `status="NS"` zwracają pusto przez pierwszą połowę rozgrywek, a tabela i wyniki są sprzed roku. Dodatkowo `tabela_liga` (`:336-337`) bierze wyłącznie `standings[0]` (ucinając drugą konferencję MLS) i nie łapie `TypeError`, jeśli w JSON-ie `response`/`league`/`standings` ma wartość `null`. *(Na produkcji obecnie nieaktywne przy `APISPORTS_ENABLED=0`.)*
+- Pewność: wysoka
+
+### G-scrapers-4-5 · Brak normalizacji i sanityzacji w `understat_xg._to_slug`/`_cache_path` — masowe pudła cache w `poisson.py` i błędy zapisu dla nazw z `/`
+- Status: ODŁOŻONE — klucz cache understat to wejście xG do λ Poissona (`core/poisson.py:542`); zmiana wymaga pomiaru wg reguł odmrożenia
+- Miejsce: [understat_xg.py:72-82](file:///F:/bot/Footstats/src/footstats/scrapers/understat_xg.py#L72-L82) oraz [understat_xg.py:280](file:///F:/bot/Footstats/src/footstats/scrapers/understat_xg.py#L280) (odczyt w [poisson.py:545-546](file:///F:/bot/Footstats/src/footstats/core/poisson.py#L545-L546))
+- Kod:
+  ```python
+  def _to_slug(team_name: str) -> str:
+      if team_name in _TEAM_SLUGS:
+          return _TEAM_SLUGS[team_name]
+      return team_name.replace(" ", "_")
+
+  def _cache_path(team_slug: str, season: int) -> Path:
+      _CACHE_DIR.mkdir(parents=True, exist_ok=True)
+      return _CACHE_DIR / f"{team_slug}_{season}.json"
+  ```
+- Problem: (1) `fetch_league_team_xg()` (`:263,280`) zapisuje pliki cache pod nazwami z tabeli DOM Understat (np. `"Arsenal"`, `"Tottenham"`, `"West Ham"`, `"Brighton"`, `"Wolverhampton Wanderers"`), natomiast `poisson.predict_match()` (`poisson.py:545-546`) szuka ich surowymi nazwami z dostawców (`"Arsenal FC"`, `"Tottenham Hotspur"`, `"West Ham United"`, `"Brighton & Hove Albion"`, `"FC Bayern München"`, `"Man City"`, `"Wolves"`). Ponieważ `_to_slug` wykonuje jedynie dokładne, wrażliwe na wielkość liter sprawdzenie w 27-elementowym `_TEAM_SLUGS` i `replace(" ", "_")` (bez `normalize_team_name`, `.strip()`, usuwania diakrytyków ani `FC`/`CF`), większość drużyn TOP5 kończy się cichym cache MISS mimo pobranej tabeli ligi. (2) `_cache_path` wkleja `team_slug` wprost do ścieżki pliku bez sanityzacji (por. [form_scraper.py:50](file:///F:/bot/Footstats/src/footstats/scrapers/form_scraper.py#L50), [enriched.py:59](file:///F:/bot/Footstats/src/footstats/scrapers/enriched.py#L59)): dowolna nazwa zawierająca `/` (np. `"Bodo/Glimt"`) wskazuje nieistniejący podkatalog, przez co `_cache_set` rzuca `FileNotFoundError` połykany na poziomie `DEBUG` (`:106-107`) i nigdy nie zapisuje pliku.
+- Pewność: wysoka
+
+### G-scrapers-4-6 · `fetch_team_xg` odwraca `xg_for`/`xga` przez podciągowy test `is_home` (i pusty tytuł), a fallbacki `window.matchesData`/`playersData` są martwe
+- Status: POTWIERDZONE–ODŁOŻONE — podciągowy `is_home` w `understat_xg.py:420` realny, ale to wejście modelu (blend xG); naprawa z pomiarem
+- Miejsce: [understat_xg.py:420-423](file:///F:/bot/Footstats/src/footstats/scrapers/understat_xg.py#L420-L423) oraz [understat_xg.py:332-351](file:///F:/bot/Footstats/src/footstats/scrapers/understat_xg.py#L332-L351) (por. [understat_xg.py:210-211](file:///F:/bot/Footstats/src/footstats/scrapers/understat_xg.py#L210-L211))
+- Kod:
+  ```python
+  h_title = m.get("h", {}).get("title", "")
+  a_title = m.get("a", {}).get("title", "")
+
+  is_home = slug.replace("_", " ").lower() in h_title.lower() or h_title.lower() in team_name.lower()
+  ```
+- Problem: (1) W warunku `h_title.lower() in team_name.lower()` pusty tytuł `h_title == ""` zawsze daje `True`, a dla meczów wyjazdowych, gdzie nazwa gospodarza jest podciągiem nazwy gościa (np. `team_name="Inter Milan"` przy `h_title="Milan"` albo `"Espanyol Barcelona"` przy `h_title="Barcelona"`), mecz zostaje błędnie oznaczony jako domowy — `xg_for` i `xga` zamieniają się miejscami, a przeciwnikiem zostaje wpisana sama drużyna. Ponadto, gdy w JSON `m["h"]`/`m["a"]`/`m["xG"]` jest `null` lub `matches` jest słownikiem zamiast listy (`:405`), kod rzuca nieprzechwycony `AttributeError`. (2) W tym samym pliku `fetch_league_team_xg()` (`:210-211`) wprost dokumentuje, że Understat usunął zmienne `matchesData`/`playersData` zarówno z HTML, jak i z `window`, a mimo to `fetch_league_players_understat()` (`:329→:337`) i `fetch_team_xg()` (`:398→:349`) nadal odpytują `pobierz_zmienne_js(url, ["playersData"/"matchesData"])` (bez czekania na XHR/selektor w [browser_fetch.py:73-76](file:///F:/bot/Footstats/src/footstats/scrapers/browser_fetch.py#L73-L76)), marnując start Chromium na pewny pusty wynik.
+- Pewność: wysoka
+
+### G-scrapers-4-7 · `enriched.pobierz_forme_xg` woła wycofane API Bzzoiro v1 (ciche 410), a na v2 zawsze odwraca `xg_for`/`xg_against` dla gospodarza
+- Status: ODŁOŻONE — `enriched.py` martwy (tylko eksport w `scrapers/__init__.py`, brak wołających)
+- Miejsce: [enriched.py:207-220](file:///F:/bot/Footstats/src/footstats/scrapers/enriched.py#L207-L220) oraz [enriched.py:281-294](file:///F:/bot/Footstats/src/footstats/scrapers/enriched.py#L281-L294) (por. [bzzoiro.py:19,43,196-197](file:///F:/bot/Footstats/src/footstats/scrapers/bzzoiro.py#L19-L43))
+- Kod:
+  ```python
+  r = requests.get(
+      f"https://sports.bzzoiro.com/api{path}",
+      headers={"Authorization": f"Token {BZZOIRO_KEY}"},
+      params=params, timeout=15,
+  )
+  # :282-283
+  home_id = ev.get("home_team", {}).get("id") if isinstance(ev.get("home_team"), dict) else None
+  jest_g  = (home_id == team_id)
+  ```
+- Problem: (1) `_bzz_get` wysyła zapytania pod wycofany od 04.12.2026 adres Bzzoiro **v1** (`https://sports.bzzoiro.com/api/teams/`, `/api/events/`) zamiast `/api/v2` (`bzzoiro.py:43`). Dostaje HTTP 410 Gone, a warunek `if r.status_code == 200:` zwraca `None` bez jakiegokolwiek logu — cała ścieżka `pobierz_forme_xg()` jest martwa na produkcji. (2) Nawet po zmianie adresu na `/api/v2`, w odpowiedzi v2 pola `home_team`/`away_team` są napisami (nazwą klubu, por. `bzzoiro.py:196-197`), nie słownikami z `id`/`name`. Wtedy `home_id` wynosi zawsze `None`, `jest_g = (None == team_id)` jest zawsze `False`, więc dla każdego meczu u siebie funkcja wchodzi w gałąź gościa (`:290-293`), odwracając `xg_for` i `xg_against` oraz zapisując `opponent = "?"`. Dodatkowo `:252-254` bierze bez weryfikacji `wyniki[0].get("id")`.
+- Pewność: wysoka
+
+### G-scrapers-4-8 · `enriched.pobierz_kontuzje` używa nieobsługiwanego filtra `?name=` w football-data.org v4 (bierze `teams[0]` dla każdego klubu) i nieistniejącego pola `status`
+- Status: ODŁOŻONE — `enriched.py` martwy
+- Miejsce: [enriched.py:105-124](file:///F:/bot/Footstats/src/footstats/scrapers/enriched.py#L105-L124) oraz [enriched.py:149-155](file:///F:/bot/Footstats/src/footstats/scrapers/enriched.py#L149-L155)
+- Kod:
+  ```python
+  data = _fdb_get(f"/teams/?name={requests.utils.quote(nazwa)}")
+  if data and data.get("teams"):
+      team = data["teams"][0]
+      _cache_set(cache_key, {"id": team["id"], "name": team.get("name")})
+      return team["id"]
+  ```
+- Problem: (1) Endpoint `football-data.org/v4/teams/` nie obsługuje parametru `name` (jedynie `limit`/`offset`) — ignoruje nieznany parametr i zwraca pierwszą stronę wszystkich klubów od ID=1. Ponieważ `data["teams"]` jest niepuste, `:112-115` bez żadnego sprawdzenia nazwy zwraca `data["teams"][0]["id"]` i keszuje ten sam obcy klub dla każdej szukanej drużyny. (2) W gałęzi zapasowej `:121` wywołanie `t.get("shortName", "").lower()` rzuca `AttributeError`, gdy JSON zwróci `"shortName": null`. (3) W pętli `:149-155` obiekty `squad` z `/v4/teams/{id}` nie zawierają pola `status` z kontuzjami/zawieszeniami, więc `injured` i `suspended` zawsze pozostają puste (ponadto `_fdb_get` nie korzysta z `_rate_guard()` i bez logu gubi HTTP 429/403).
+- Pewność: wysoka
+
+### G-scrapers-4-9 · `enriched.pobierz_konferencje` woła `feedparser.parse(url)` bez timeoutu (`TIMEOUT_S = 8` martwe), nie łapie `OSError`/`TypeError`, a klucze API zamraża przy imporcie
+- Status: ODŁOŻONE — `enriched.py` martwy
+- Miejsce: [enriched.py:37-40](file:///F:/bot/Footstats/src/footstats/scrapers/enriched.py#L37-L40), [enriched.py:185-202](file:///F:/bot/Footstats/src/footstats/scrapers/enriched.py#L185-L202) oraz [enriched.py:354-358](file:///F:/bot/Footstats/src/footstats/scrapers/enriched.py#L354-L358)
+- Kod:
+  ```python
+  TIMEOUT_S   = 8
+  ...
+  try:
+      feed = feedparser.parse(url)
+      ...
+  except (KeyError, ValueError, AttributeError) as e:
+  ```
+- Problem: (1) Stała `TIMEOUT_S = 8` (`:40`) nie jest użyta nigdzie w pliku — `feedparser.parse(url)` używa `urllib.request.urlopen` z domyślnym globalnym timeoutem `None`. Zawieszone połączenie TCP/TLS do `news.google.com` potrafi zablokować `enrich_match_data()` bez limitu czasu aż do zabicia procesu przez Cloud Run. (2) Ani `pobierz_konferencje` (`:200`), ani pętla w `enrich_match_data` (`:357`) nie łapią `OSError` ani `TypeError` (np. błąd socketu/SSL lub nieoczekiwany typ w `float(xgf)` w `:298`), więc nieprzechwycony wyjątek z jednego źródła przerywa wzbogacanie całego meczu. (3) `FOOTBALL_API_KEY` i `BZZOIRO_KEY` (`:37-38`) są czytane jednorazowo podczas importu modułu — późniejsze wstrzyknięcie sekretów do `os.environ` nie jest widoczne.
+- Pewność: wysoka
+
+---
+
+### P-scrapers-4-1 · Migracja `form_scraper.py` na `base_playwright`, cache dyskowy dla FlashScore i współdzielona sesja przeglądarki
+- Status: ODŁOŻONY — SofaScore na prod zwykle 403, zysk z migracji mały
+- Miejsce: [form_scraper.py:128-166,389-466,554-563](file:///F:/bot/Footstats/src/footstats/scrapers/form_scraper.py#L389-L466)
+- Pomysł: Zastąpić ręczne `_sofa_session()`/`sync_playwright()` istniejącymi context managerami z `base_playwright.py` (z poprawnym łapaniem `PWError`/`PWTimeout`), dodać w `get_form_flashscore()` odczyt/zapis cache dyskowego oraz wywoływać HTTP `_szukaj_druzyny_flashscore()` *przed* uruchomieniem Chromium, a w `pobierz_forme_meczu()` (i docelowo w całej pętli `_wzbogac_forme_top`) reużywać jedną instancję przeglądarki dla wszystkich drużyn zamiast otwierać nową na każdą drużynę.
+- Zysk: Na produkcji w Cloud Run (gdzie SofaScore jest zablokowany 403) eliminuje `G-scrapers-4-1` oraz redukuje liczbę uruchomień Chromium w KROKU 2 z `2×N` (12 startów dla 6 meczów bez cache) do 1 sesji na przebieg (i 0 przy trafieniu cache) — mierzalne czasem KROKU 2 w logach Cloud Run Jobs i liczbą startów przeglądarki w teście.
+- Koszt/ryzyko: mały — zamknięta refaktoryzacja w `form_scraper.py`, bez zmiany schematu zwracanego słownika.
+
+### P-scrapers-4-2 · Kanoniczny klucz cache (`normalize_team_name`) w `understat_xg.py` i usunięcie martwych ścieżek `window.*Data`
+- Status: ODŁOŻONY — razem z G-scrapers-4-5/6 jako jedna zmiana modelu z pomiarem
+- Miejsce: [understat_xg.py:72-82,280,332-351](file:///F:/bot/Footstats/src/footstats/scrapers/understat_xg.py#L72-L82) (wspólnie z [poisson.py:542-546](file:///F:/bot/Footstats/src/footstats/core/poisson.py#L542-L546))
+- Pomysł: Rozdzielić klucz pliku cache od sluga URL Understat: cache zapisywać i czytać pod znormalizowanym, zsanityzowanym kluczem `normalize_team_name(team)` (bez `/`, diakrytyków i sufiksów `FC`/`CF`), żeby `fetch_league_team_xg()` i `poisson.predict_match()` trafiały w ten sam plik. Jednocześnie zastąpić martwy fallback `pobierz_zmienne_js(..., ["playersData"/"matchesData"])` parsowaniem wyrenderowanego DOM (jak w `fetch_league_team_xg`) albo jawnie go usunąć, by nie uruchamiać Chromium na pewne `None`.
+- Zysk: Zamyka `G-scrapers-4-5` i drugą część `G-scrapers-4-6`, podnosząc trafialność cache xG dla drużyn TOP5 ze zróżnicowanym nazewnictwem między Bzzoiro/football-data a Understat oraz oszczędzając bezużyteczne starty Chromium; mierzalne odsetkiem cache HIT na mapie nazw TOP5 (bez zmiany zamrożonego modelu, bo `use_xg=False` pozostaje opt-in).
+- Koszt/ryzyko: mały — jedna funkcja klucza cache + aktualizacja dwóch linii odczytu w `poisson.py`.
+
+### P-scrapers-4-3 · Konsolidacja `enriched.py` na `BzzoiroClient` v2 i `requests` z timeoutem (albo jawne wycofanie modułu)
+- Status: ODŁOŻONY — wolę jawne wycofanie `enriched.py` osobnym PR-em
+- Miejsce: [enriched.py:91-315](file:///F:/bot/Footstats/src/footstats/scrapers/enriched.py#L91-L315)
+- Pomysł: Zamiast utrzymywać w `enriched.py` osobną, rozjechaną kopię klientów Bzzoiro (martwe v1) i football-data.org (błędny endpoint `/teams/?name=`, brak `_rate_guard`), sprawdzić, czy moduł ma jeszcze aktywnych konsumentów: jeśli tak — delegować xG do istniejącego `BzzoiroClient` (v2) z czytaniem kluczy w czasie wywołania, pobierać RSS przez `requests.get(url, timeout=TIMEOUT_S)` przed `feedparser.parse(r.content)` i usunąć martwe `pobierz_kontuzje` na football-data.org; jeśli nie jest nigdzie używany w produkcji — usunąć/zarchiwizować moduł zamiast trzymać trzy uszkodzone integracje.
+- Zysk: Jednym ruchem zamyka `G-scrapers-4-7`, `G-scrapers-4-8` i `G-scrapers-4-9`, usuwa duplikację klientów HTTP oraz ryzyko nieskończonego zawieszenia na `feedparser.parse(url)`; mierzalne brakiem wywołań martwego `/api/` (v1) Bzzoiro w repo oraz testem z wymuszonym timeoutem RSS.
+- Koszt/ryzyko: mały — moduł jest odizolowany od rdzenia modelu i rozliczeń kuponów.
+
+
+## scrapers-5 (2026-12-19)
+
+Przejrzane pliki (5): [superbet.py](file:///F:/bot/Footstats/src/footstats/scrapers/superbet.py) (926 linii), [superbet_bb.py](file:///F:/bot/Footstats/src/footstats/scrapers/superbet_bb.py) (324 linii), [superbet_parsing.py](file:///F:/bot/Footstats/src/footstats/scrapers/superbet_parsing.py) (289 linii), [sts_inspiracje.py](file:///F:/bot/Footstats/src/footstats/scrapers/sts_inspiracje.py) (362 linii), [sts_kursy.py](file:///F:/bot/Footstats/src/footstats/scrapers/sts_kursy.py) (352 linii).
+Pliki nieprzeczytane: brak (wszystkie pliki zakresu przeczytane; pomocniczo sprawdzone sygnatury w [base_playwright.py](file:///F:/bot/Footstats/src/footstats/scrapers/base_playwright.py), [bzzoiro.py](file:///F:/bot/Footstats/src/footstats/scrapers/bzzoiro.py), [betting.py](file:///F:/bot/Footstats/src/footstats/utils/betting.py), [normalize.py](file:///F:/bot/Footstats/src/footstats/utils/normalize.py), [betbuilder.py](file:///F:/bot/Footstats/src/footstats/betbuilder.py), [bet_builder.py](file:///F:/bot/Footstats/src/footstats/core/bet_builder.py), [analyzer.py](file:///F:/bot/Footstats/src/footstats/ai/analyzer.py), [client.py](file:///F:/bot/Footstats/src/footstats/ai/client.py)).
+
+### G-scrapers-5-1 · `sts_inspiracje.dopasuj_do_predykcji` szuka `expected_*_goals` pod `w["pred"]` zamiast `w["pred_ml"]` — 100% meczów w `main()` kończy jako `BRAK_MODELU`
+- Status: NAPRAWIONE — PR #154 (lambdy z `pred_ml` Bzzoiro v2; dotyczyło tylko `main()`, potok podaje płaski słownik)
+- Miejsce: [sts_inspiracje.py:245-249](file:///F:/bot/Footstats/src/footstats/scrapers/sts_inspiracje.py#L245-L249) (oraz [sts_inspiracje.py:224-231](file:///F:/bot/Footstats/src/footstats/scrapers/sts_inspiracje.py#L224-L231), [sts_inspiracje.py:335-342](file:///F:/bot/Footstats/src/footstats/scrapers/sts_inspiracje.py#L335-L342); por. [bzzoiro.py:210](file:///F:/bot/Footstats/src/footstats/scrapers/bzzoiro.py#L210), [bzzoiro.py:331-332](file:///F:/bot/Footstats/src/footstats/scrapers/bzzoiro.py#L331-L332))
+- Kod:
+  ```python
+  pred = w.get("pred") or w
+  lh = pred.get("expected_home_goals")
+  la = pred.get("expected_away_goals")
+  ```
+- Problem: `main()` pobiera `predykcje = BzzoiroClient(...).predykcje_tygodnia()` (`:335`) i przekazuje je wprost do `dopasuj_do_predykcji(tickets, predykcje)` (`:342`). `BzzoiroClient.predykcje_tygodnia()` zwraca słownik z kluczem `"pred_ml"` (nie `"pred"`), i dopiero wewnątrz `w["pred_ml"]` leżą `expected_home_goals` oraz `expected_away_goals` (`bzzoiro.py:210,331-332`). W efekcie `w.get("pred")` daje `None`, `pred` spada na słownik główny `w`, a `lh` i `la` wynoszą zawsze `None` — `ocen_sygnal()` zwraca `{"signal": "BRAK_MODELU", "model_p": None}` dla 100% dopasowanych kuponów, więc cała wycena Poissona w `main()` jest martwa. Dodatkowo w `ocen_sygnal()` (`:224-231`) dla `total_odds == 0` zmienna `implied` wynosi `None`, lecz strażnik sprawdza wyłącznie `total_odds is None` (`False`), co kończy się `TypeError` w `model_p > implied`.
+- Pewność: wysoka
+
+### G-scrapers-5-2 · `sts_kursy._wyniki_stron` / `znajdz_kurs`: dokładne dopasowanie (`score=2`) przegrywa z rezerwami/U19 (`score=3`), a dopasowanie podciągu myli różne kluby
+- Status: ODŁOŻONE — `sts_kursy` działa tylko za flagą `--bb`, której joby prod nie używają; razem z P-scrapers-5-1
+- Miejsce: [sts_kursy.py:155-167](file:///F:/bot/Footstats/src/footstats/scrapers/sts_kursy.py#L155-L167) (oraz [sts_kursy.py:175-189](file:///F:/bot/Footstats/src/footstats/scrapers/sts_kursy.py#L175-L189))
+- Kod:
+  ```python
+  if n == i:
+      score = 2
+  else:
+      for slowo in n.split():
+          if len(slowo) > 3 and slowo in i:
+              score += 1
+  ```
+- Problem: (1) Gdy nazwa drużyny po `_strip_diacritics` ma ≥3 słowa dłuższe niż 3 znaki (np. `"Paris Saint-Germain"` → `"paris saint germain"`, `"Brighton & Hove Albion"`, `"West Bromwich Albion"`), dokładne trafienie (`n == i`) dostaje `score = 2`, podczas gdy drużyna młodzieżowa/kobieca/rezerwy (`"Paris Saint-Germain U19"`, `"Paris Saint-Germain (K)"`) wchodzi w gałąź `else` i zbiera `score = 3` — `znajdz_kurs()` wybiera więc kursy z cudzego meczu zamiast dokładnego trafienia pierwszego zespołu. (2) Brak reguł `ZNACZNIKI_REZERW` i `_ROZROZNIAJACE` z `normalize.py` oraz sprawdzanie podciągu `slowo in i` na wyrazach rodzajowych (`"united"`, `"city"`, `"real"`, `"manchester"`, `"bristol"`) sprawia, że warunek `s_gosp >= 1 and s_gosc >= 1` (`min_score = 2`) dopasowuje błędne mecze (np. `"Manchester United vs Bristol City"` do `"Manchester City vs Bristol Rovers"`, albo dowolną parę `"* United vs * United"` do innej pary `"* United vs * United"`). (3) Krótkie skróty (≤3 znaki, np. `"PSV"`, `"AZ"`, `"PSG"` vs `"Paris Saint-Germain"`) przy różnej pisowni dostają `score = 0`. Ten sam matcher importuje [sts_inspiracje.py:55](file:///F:/bot/Footstats/src/footstats/scrapers/sts_inspiracje.py#L55).
+- Pewność: wysoka
+
+### G-scrapers-5-3 · `superbet_parsing._parsuj_item_api` uznaje dowolny obiekt JSON z polem `"name"` za kupon, przerywając `pobierz_kupony_api` i wysyłając śmieci do Groq
+- Status: ODŁOŻONE — `superbet.py` ścieżka lokalna/CLI, nie w potoku prod
+- Miejsce: [superbet_parsing.py:121-133](file:///F:/bot/Footstats/src/footstats/scrapers/superbet_parsing.py#L121-L133), [superbet_parsing.py:166-177](file:///F:/bot/Footstats/src/footstats/scrapers/superbet_parsing.py#L166-L177) (oraz [superbet_parsing.py:17-35](file:///F:/bot/Footstats/src/footstats/scrapers/superbet_parsing.py#L17-L35), [superbet.py:322-344](file:///F:/bot/Footstats/src/footstats/scrapers/superbet.py#L322-L344))
+- Kod:
+  ```python
+  for path in [
+      ['username'], ['nick'], ['login'], ['name'],
+  ...
+  if nick == "?" and not zdarzenia and not kurs_laczny:
+      return None
+  ```
+- Problem: `pobierz_kupony_api()` przechwytuje wszystkie odpowiedzi JSON witryny Superbet (poza 15 wzorcami w `_EXCLUDE`) i każdą kieruje do `_parsuj_json_api()`. Jeśli dowolny endpoint (np. lista sportów, lig, banerów, kategorii lub promocji pod kluczem `data`/`items`/`results`/`content`) zawiera słowniki z polem `"name"` (np. `{"id": 5, "name": "Piłka nożna"}`), `_parsuj_item_api` przypisuje `nick = "Piłka nożna"`, a warunek `:166` przepuszcza taki obiekt mimo `zdarzenia == []` i `kurs_laczny is None` (w przeciwieństwie do `_parsuj_ticket` w `:97`). Niepusta lista fałszywych kuponów natychmiast kończy `pobierz_kupony_api` na pierwszym URL-u (`superbet.py:341-344`), `main()` (`:850-851`) pomija fallback DOM, a `analizuj_kupony_ai()` wysyła te śmieci do Groq (ponieważ pole `tresc` jest niepuste). Ponadto gdy odpowiedź zawiera listę obiektów Ticket Presentation (`[{"ticketId": ...}]` albo `{"data": [{"ticketId": ...}]}`), `_parsuj_json_api` (`:17-35`) nie kieruje ich do `_parsuj_ticket`, przez co gubi `coefficient`, `payment` oraz nazwy drużyn/rynków z tego formatu.
+- Pewność: wysoka
+
+### G-scrapers-5-4 · `superbet_bb.py` i `superbet.zaloguj` nie łapią `PWError`/`PWTimeout` — pojedynczy timeout Playwrighta wywala cały batch
+- Status: POTWIERDZONE–ODŁOŻONE — ten sam wzorzec co G-scrapers-4-1, ale `superbet_bb` tylko za `--bb` (nieużywane na prod)
+- Miejsce: [superbet_bb.py:185](file:///F:/bot/Footstats/src/footstats/scrapers/superbet_bb.py#L185), [superbet_bb.py:209](file:///F:/bot/Footstats/src/footstats/scrapers/superbet_bb.py#L209), [superbet_bb.py:219](file:///F:/bot/Footstats/src/footstats/scrapers/superbet_bb.py#L219), [superbet_bb.py:287](file:///F:/bot/Footstats/src/footstats/scrapers/superbet_bb.py#L287) (oraz [superbet.py:249](file:///F:/bot/Footstats/src/footstats/scrapers/superbet.py#L249))
+- Kod:
+  ```python
+  except (RuntimeError, AttributeError) as e:            # superbet_bb.py:185
+  except (RuntimeError, AttributeError, TimeoutError) as e:  # :209
+  except (ValueError, RuntimeError) as e:                # :219
+  except (RuntimeError, AttributeError, ValueError, KeyError) as e:  # :287
+  ```
+- Problem: `playwright.sync_api.Error` (`PWError`) dziedziczy bezpośrednio po `Exception`, a `playwright.sync_api.TimeoutError` (`PWTimeout`) po `PWError` — żadna z nich nie jest podklasą `RuntimeError`, `OSError` ani wbudowanego `TimeoutError`. `superbet_bb.py` w ogóle nie importuje `PWError`/`PWTimeout` (w `:252` pomija też wrapper `base_playwright.sync_playwright`), a `znajdz_url_meczu()` (`:281`) stoi poza blokiem `try` w pętli batcha. Dowolny timeout `page.goto()` lub `page.request.get(..., timeout=12000)` dla jednego meczu natychmiast przerywa całe `pobierz_bb_dla_meczow()`, tracąc pozostałe oraz już pobrane mecze. Ten sam błąd ma `superbet.zaloguj()` (`superbet.py:249`: `except (RuntimeError, AttributeError, OSError)`): timeout na `page.goto(SUPERBET_URL)` (`:106`) wydostaje się jako nieobsłużony wyjątek zamiast zwrócić `False` (a `superbet_bb.py:269` i tak ignoruje wartość zwrotną `_zaloguj(page)`).
+- Pewność: wysoka
+
+### G-scrapers-5-5 · `superbet_bb._slug_pasuje` dzieli cały URL (z ligą) i przez `ZNACZNIKI_REZERW` (`"2"`, `"b"`, `"c"`) odrzuca 100% meczów 2. lig oraz myli kluby przez podciąg
+- Status: ODŁOŻONE — `superbet_bb` tylko za `--bb`; razem z P-scrapers-5-1
+- Miejsce: [superbet_bb.py:122-153](file:///F:/bot/Footstats/src/footstats/scrapers/superbet_bb.py#L122-L153) (oraz [superbet_bb.py:165](file:///F:/bot/Footstats/src/footstats/scrapers/superbet_bb.py#L165))
+- Kod:
+  ```python
+  czlony = [c for c in _slugify(wersja).split("-") if len(c) >= 3]
+  ...
+  czlony_url = set(re.split(r"[-/]", h))
+  if (czlony_url & ZNACZNIKI_REZERW) - wlasne:
+      return False
+  return any(all(czlon in h for czlon in wariant) for wariant in warianty)
+  ```
+- Problem: (1) `czlony_url` powstaje z podziału **całego** `href` (razem ze ścieżką kraju/ligi), natomiast `ZNACZNIKI_REZERW` ([normalize.py:133-135](file:///F:/bot/Footstats/src/footstats/utils/normalize.py#L133-L135)) zawiera pojedyncze znaki `"2"`, `"b"`, `"c"`. Każdy URL zawierający w ścieżce ligę drugiego/trzeciego szczebla (`/serie-b/`, `/serie-c/`, `/2-bundesliga/`, `/ligue-2/`, `/laliga-2/`, `/league-2/`, `/2-liga/`) daje niepusty przekrój z `ZNACZNIKI_REZERW`, a filtr `len(c) >= 3` (`:125`) uniemożliwia obecność `"2"`, `"b"`, `"c"`, `"ii"` w `wlasne` — w efekcie każdy taki mecz zwraca `False`. (2) `czlon in h` sprawdza podciąg w całym URL-u: ponieważ `normalize_team_name` mapuje m.in. `"Inter Milan"` → `"inter"` i `"Atletico Madrid"` → `"atletico"` ([normalize.py:308-309](file:///F:/bot/Footstats/src/footstats/utils/normalize.py#L308-L309)), jedno-elementowy wariant dopasuje każdy URL z `"inter"` (`winterthur`, `internacional`, `inter-miami`) lub `"atletico"`. (3) W `znajdz_url_meczu` (`:165`) `dom.replace(" ", "+")` nie koduje znaków `&`/`#`/`+` (`quote_plus`), więc dla drużyn typu `"Brighton & Hove Albion"` parametr `query` ucina się na `&`.
+- Pewność: wysoka
+
+### G-scrapers-5-6 · `superbet.pobierz_kupony_api`: handler `_on_response` nie łapie `PWError` z `response.json()` i nigdy nie jest odpinany (`remove_listener`)
+- Status: ODŁOŻONE — `superbet.py` ścieżka lokalna/CLI
+- Miejsce: [superbet.py:274-292](file:///F:/bot/Footstats/src/footstats/scrapers/superbet.py#L274-L292)
+- Kod:
+  ```python
+  data = response.json()
+  api_dane.append({'url': url, 'data': data})
+  except (ValueError, KeyError):
+      pass
+  ...
+  page.on('response', _on_response)
+  ```
+- Problem: (1) W Playwright `response.json()` wywołuje `response.body()`, które rzuca `PWError` (np. `No resource with given identifier found`) przy odpowiedziach 204/304, przekierowaniach lub żądaniach przerwanych nawigacją/scrollowaniem — `except (ValueError, KeyError)` nie przechwytuje `PWError`, więc z callbacka sieciowego ucieka nieobsłużony wyjątek. (2) Brak `page.remove_listener('response', _on_response)` w `finally` sprawia, że po nieudanym przechwyceniu API i przejściu `main()` do fallbacku DOM (do 30 profili typerów) listener zostaje przypięty do `page` przez całą resztę sesji, parsując każdą kolejną odpowiedź JSON i bez ograniczeń dopisując obiekty do listy `api_dane` w pamięci.
+- Pewność: wysoka
+
+### G-scrapers-5-7 · `superbet.analizuj_kupony_ai` woła `_zapytaj_typera` ze sprzecznym schematem systemowym i nie łapie błędów API/runtime Groqa
+- Status: ODŁOŻONE — `superbet.py` ścieżka lokalna/CLI
+- Miejsce: [superbet.py:781-788](file:///F:/bot/Footstats/src/footstats/scrapers/superbet.py#L781-L788) (por. [analyzer.py:169-192](file:///F:/bot/Footstats/src/footstats/ai/analyzer.py#L169-L192))
+- Kod:
+  ```python
+  try:
+      odp  = _zapytaj_typera(prompt, max_tokens=400)
+      m    = re.search(r'\{[\s\S]*\}', odp)
+      wynik = json.loads(m.group()) if m else { ... }
+  except (json.JSONDecodeError, ValueError, AttributeError) as e:
+      wynik = {"nick": nick, "ocena_ogolna": "BLAD", "komentarz": str(e)}
+  ```
+- Problem: (1) `_zapytaj_typera()` bez jawnego `schemat=None` wstrzykuje systemowy prompt `_SYSTEM_TYPER` (~3045 tokenów) z narzuconym schematem JSON pojedynczego typu (`{"typ", "kurs", "risks_analysis", ...}`, patrz opis błędu w [analyzer.py:173-184](file:///F:/bot/Footstats/src/footstats/ai/analyzer.py#L173-L184)), sprzecznym ze schematem z promptu użytkownika (`ocena_ogolna`, `betbuilder_wykryty`, `zdarzenia`); na `openai/gpt-oss-120b` wygrywa schemat systemowy. (2) `except (json.JSONDecodeError, ValueError, AttributeError)` nie łapie `RuntimeError` (rzucanego przez `_zapytaj_typera` i `zapytaj_ai`), `OSError` ani wyjątków `groq.APIError` (np. 429 przy limicie 8000 TPM po 2–3 kuponach w pętli do 90 kuponów). Pierwszy błąd API przerywa całą pętlę i niszczy dotychczasowe wyniki (plik `kupony_ai_*.json` nie zostaje zapisany).
+- Pewność: wysoka
+
+### G-scrapers-5-8 · `superbet.pobierz_typerzy` tworzy nazwę pliku screenshota ze znakiem `?` (`superbet_debug_popular?filter=popular.png`)
+- Status: ODŁOŻONE — tylko tryb debug, lokalnie
+- Miejsce: [superbet.py:438-456](file:///F:/bot/Footstats/src/footstats/scrapers/superbet.py#L438-L456) (oraz [superbet.py:502](file:///F:/bot/Footstats/src/footstats/scrapers/superbet.py#L502))
+- Kod:
+  ```python
+  kandydaci_url = [
+      f"{SUPERBET_URL}/social/for-you/popular?filter=popular",
+  ...
+  slug = social_url.split('/')[-1] or 'social'
+  page.screenshot(path=f"superbet_debug_{slug}.png")
+  ```
+- Problem: Dla pierwszego kandydata URL wyrażenie `social_url.split('/')[-1]` zwraca `"popular?filter=popular"`, co daje ścieżkę `"superbet_debug_popular?filter=popular.png"`. Na Windows znak `?` jest zabroniony w nazwach plików — `page.screenshot()` zawsze kończy się błędem zapisu (`PWError` odrzuca pierwszy, priorytetowy URL przed odczytem linków, a ewentualny `OSError` nie jest objęty przez `except (PWTimeout, PWError, RuntimeError)` w `:502` i wywala całą funkcję). Ponadto `superbet.py` zapisuje screenshoty diagnostyczne bezwarunkowo (również bez `--debug`) wprost do CWD (`:138,:161,:182,:185,:214,:244,:456`), co w środowisku read-only również wywołuje awarię.
+- Pewność: wysoka
+
+### G-scrapers-5-9 · Parser tekstowy Superbet bierze datę (`19.12.2026`) lub stawkę za kurs i wycina drużyny zawierające `"za "`
+- Status: ODŁOŻONE — parser tekstowy Superbet, ścieżka lokalna/CLI
+- Miejsce: [superbet.py:648-658](file:///F:/bot/Footstats/src/footstats/scrapers/superbet.py#L648-L658) oraz [superbet_parsing.py:216](file:///F:/bot/Footstats/src/footstats/scrapers/superbet_parsing.py#L216), [superbet_parsing.py:224-228](file:///F:/bot/Footstats/src/footstats/scrapers/superbet_parsing.py#L224-L228), [superbet_parsing.py:242-259](file:///F:/bot/Footstats/src/footstats/scrapers/superbet_parsing.py#L242-L259)
+- Kod:
+  ```python
+  m = re.search(r'\b(\d{1,4}[.,]\d{2})\b', linia)   # superbet.py:648
+  # superbet_parsing.py:224-226
+  if any(x in linia.lower() for x in
+         ["stawka", "kurs", "wygrana", "za ", "obserwu", "kupony", ...]):
+  ```
+- Problem: (1) Wzorzec `\b(\d{1,4}[.,]\d{2})\b` (i `\b(\d+[.,]\d{2})\b` w `superbet_parsing.py:216`) dopasowuje początek daty `"19.12.2026"` jako `"19.12"` (kropka przed rokiem spełnia `\b`) oraz stawkę `"10,00 PLN"` jako `"10.00"`. W `_parsuj_element_kuponu` skan od pierwszej linii karty potrafi wpisać datę, stawkę albo kurs pierwszej nogi jako `kurs_laczny` całego kuponu; w `_parsuj_zdarzenia` podobnie wpisuje datę z kolejnej linii jako kurs zdarzenia. (2) Niezakotwiczony podciąg `"za "` w liście filtrów nagłówków (`superbet_parsing.py:225`, mający pomijać `"Za 2h"`) bezwarunkowo odrzuca linie meczów z nazwami drużyn kończącymi się na `"za"` przed spacją (np. `"Monza - Milan"`, `"Venezia - Como"`, `"Spezia - Bari"`, `"Puszcza Niepołomice - Legia"`, `"Real Zaragoza - Levante"`, `"Fortaleza - Bahia"`).
+- Pewność: wysoka
+
+### G-scrapers-5-10 · `sts_inspiracje._parsuj_ticket` tworzy puste kupony (`total_odds=None`, `zdarzenia=[]`), które przesłaniają poprawne BetBuildery z karuzeli
+- Status: ODŁOŻONE — Strefa Inspiracji tylko za `--bb`
+- Miejsce: [sts_inspiracje.py:121-147](file:///F:/bot/Footstats/src/footstats/scrapers/sts_inspiracje.py#L121-L147) (oraz [sts_inspiracje.py:338-342](file:///F:/bot/Footstats/src/footstats/scrapers/sts_inspiracje.py#L338-L342), [sts_kursy.py:182-188](file:///F:/bot/Footstats/src/footstats/scrapers/sts_kursy.py#L182-L188))
+- Kod:
+  ```python
+  n_zdarzenia = 0
+  if idx < len(lines):
+      bb = _BB_LICZBA_RE.match(lines[idx])
+      if bb:
+          n_zdarzenia = int(bb.group(1))
+          idx += 1
+  total_odds = _parsuj_kurs(lines[idx]) if idx < len(lines) else None
+  ```
+- Problem: Gdy w sekcji „Popularne kupony” pojawi się zwykły kupon (bez wiersza `Bet Builder: N zdarzeń`), `_BB_LICZBA_RE` nie pasuje (`n_zdarzenia = 0`), `_parsuj_kurs` dostaje tekst rynku i zwraca `None`, ale `_parsuj_ticket` mimo to dodaje taki niepełny słownik (`total_odds=None`, `zdarzenia=[]`, `typy=[]`) do listy `tickets` (w przeciwieństwie do `parse_betbuilder_carousel`, które odrzuca takie rekordy w `:179`). Ponieważ `main()` (`:338-340`) dokleja karuzelę po `parse_popular_tickets`, a `znajdz_kurs()` wybiera pierwszy remisowy wpis (`if s > best_score:` w `sts_kursy.py:187`), ten pusty kupon trwale przesłania poprawny BetBuilder z karuzeli dla tego samego meczu. Ponadto wycinek `lines[idx:idx + n_zdarzenia]` nie zatrzymuje się na nagłówku kolejnego meczu — gdy zwinięta karta wyrenderuje mniej niż `n_zdarzenia` wierszy, parser wchłania następny mecz.
+- Pewność: wysoka
+
+---
+
+### P-scrapers-5-1 · Zastąpienie własnych matcherów w `sts_kursy.py` i `superbet_bb.py` wspólnym `normalize.team_similarity()`
+- Status: ODŁOŻONY — sensowny, ale dopiero gdy `--bb` wróci do użytku
+- Miejsce: [sts_kursy.py:148-189](file:///F:/bot/Footstats/src/footstats/scrapers/sts_kursy.py#L148-L189) oraz [superbet_bb.py:113-153](file:///F:/bot/Footstats/src/footstats/scrapers/superbet_bb.py#L113-L153)
+- Pomysł: Zamiast utrzymywać dwie dodatkowe, rozjechane kopie dopasowywania drużyn (`_wyniki_stron` w `sts_kursy.py` i `_slug_pasuje` w `superbet_bb.py`), delegować porównywanie do centralnego `team_similarity()` z [normalize.py](file:///F:/bot/Footstats/src/footstats/utils/normalize.py) (z dołączeniem `_COUNTRY_ALIASES` do jednego słownika aliasów PL↔EN). W `superbet_bb.py` przed porównaniem odcinać wyłącznie ostatni segment ścieżki meczu bez końcowego ID (`-\d{7,}$`), zamiast rozbijać pełny URL zawierający nazwę ligi.
+- Zysk: Zamyka jednocześnie `G-scrapers-5-2` i `G-scrapers-5-5`, likwiduje duplikację reguł normalizacji i przenosi sprawdzone zabezpieczenia (`ZNACZNIKI_REZERW`, `_ROZROZNIAJACE`, `_BAZY_WIELOZNACZNE`, `_RYWALE_TEGO_SAMEGO_MIASTA`) na scrapery kursów — mierzalne testami jednostkowymi na parach kolizyjnych (PSG vs PSG U19, Man Utd vs Man City, URL-e z `serie-b`/`2-bundesliga`).
+- Koszt/ryzyko: mały — obie funkcje są czystymi helperami bez efektów ubocznych, a `utils/normalize.py` już utrzymuje wymagany zestaw reguł i testów.
+
+### P-scrapers-5-2 · Ujednolicenie obsługi Playwrighta w `superbet.py`, `superbet_bb.py` i `sts_inspiracje.py` na `base_playwright` + współdzielona sesja Chromium
+- Status: ODŁOŻONY — jak P-scrapers-4-1
+- Miejsce: [superbet.py:816-876](file:///F:/bot/Footstats/src/footstats/scrapers/superbet.py#L816-L876), [superbet_bb.py:249-293](file:///F:/bot/Footstats/src/footstats/scrapers/superbet_bb.py#L249-L293), [sts_inspiracje.py:265-341](file:///F:/bot/Footstats/src/footstats/scrapers/sts_inspiracje.py#L265-L341)
+- Pomysł: Przenieść `superbet.py` i `superbet_bb.py` z ręcznego `sync_playwright()`/`browser.close()` na gotowe context managery `browser_context` / `page_context` z [base_playwright.py](file:///F:/bot/Footstats/src/footstats/scrapers/base_playwright.py) (ze spójnym `PWError`/`PWTimeout`, odpinaniem listenerów w `finally` i zapisem screenshotów wyłącznie do `CACHE_DIR` przy `debug=True`). W `sts_inspiracje.main()` współdzielić jedną instancję przeglądarki między `pobierz_popularne_kupony()` i `pobierz_betbuilder_carousel()` zamiast uruchamiać Chromium dwukrotnie, a w `superbet_bb.pobierz_bb_dla_meczow()` usunąć podwójny `page.goto(SUPERBET_URL)` przed `_zaloguj(page)`.
+- Zysk: Zamyka `G-scrapers-5-4`, `G-scrapers-5-6` i `G-scrapers-5-8`, eliminuje zbędny drugi start Chromium w `sts_inspiracje` oraz nadmiarową nawigację i `sleep(2)` w `superbet_bb`, a także gwarantuje bezpieczne zachowanie w środowiskach bez Playwrighta — mierzalne liczbą uruchomień Chromium i czasem wykonania przebiegu.
+- Koszt/ryzyko: mały — `base_playwright.py` ma już `browser_context`, `page_context`, `SUPERBET_CONFIG` i `STS_CONFIG` (z których korzysta już `sts_kursy.py`).
+
+### P-scrapers-5-3 · Oddzielenie warstwy zbierania kursów STS od niezweryfikowanych etykiet `VALUE` (`oblicz_value` / `ocen_sygnal`)
+- Status: ODŁOŻONY — etykiety VALUE i tak nie trafiają do GUI; do przeglądu przy odmrażaniu rynków
+- Miejsce: [sts_kursy.py:192-218](file:///F:/bot/Footstats/src/footstats/scrapers/sts_kursy.py#L192-L218), [sts_kursy.py:276-306](file:///F:/bot/Footstats/src/footstats/scrapers/sts_kursy.py#L276-L306) oraz [sts_inspiracje.py:210-255](file:///F:/bot/Footstats/src/footstats/scrapers/sts_inspiracje.py#L210-L255)
+- Pomysł: Zgodnie z pomiarami projektu (model nie bije rynku na `n=120 351` meczach), zredukować oba moduły STS do czystych adapterów danych rynkowych (zwracających znormalizowane kursy, `implied_prob` i zdeduplikowane zdarzenia bez pustych kuponów), zamiast liczyć w warstwie scraperów surowe `model_p > implied` / `ev >= 5.0` na niekalibrowanym Poissonie bez zdjęcia marży bukmachera. Jeśli porównanie z modelem jest potrzebne diagnostycznie, przenieść je do jednego miejsca w `core/` na wspólnym schemacie predykcji.
+- Zysk: Usuwa powieloną, mylącą logikę „value betting” z warstwy scraperów, ułatwia bezpośrednie podpięcie kursów STS pod `odds_store`/`clv_tracker` i zapobiega cichym rozjazdom kontraktu słownika predykcji takim jak `G-scrapers-5-1` — mierzalne brakiem duplikacji obliczeń EV poza `core/` i 100% zgodnością schematu w testach integracyjnych.
+- Koszt/ryzyko: średni — przed zmianą zwracanych pól trzeba sprawdzić ewentualnych konsumentów `porownaj_z_predykcjami` i `dopasuj_do_predykcji` (ew. zostawić cienki wrapper wsteczny).
+
+
 ## scrapers-6 (2026-12-19)
 
 Przejrzane pliki (9): [base_playwright.py](file:///F:/bot/Footstats/src/footstats/scrapers/base_playwright.py) (344), [sofascore_odds.py](file:///F:/bot/Footstats/src/footstats/scrapers/sofascore_odds.py) (260), [player_stats.py](file:///F:/bot/Footstats/src/footstats/scrapers/player_stats.py) (239), [flashscore_match.py](file:///F:/bot/Footstats/src/footstats/scrapers/flashscore_match.py) (128), [browser_fetch.py](file:///F:/bot/Footstats/src/footstats/scrapers/browser_fetch.py) (116), [referee_db.py](file:///F:/bot/Footstats/src/footstats/scrapers/referee_db.py) (106), [zawodtyper_referees.py](file:///F:/bot/Footstats/src/footstats/scrapers/zawodtyper_referees.py) (91), [lineup_scraper.py](file:///F:/bot/Footstats/src/footstats/scrapers/lineup_scraper.py) (60), [base.py](file:///F:/bot/Footstats/src/footstats/scrapers/base.py) (42).
