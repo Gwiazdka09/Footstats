@@ -126,3 +126,64 @@ def test_fetch_team_xg_no_finished_matches():
         mock_sess.get.return_value = _mock_response(matches)
         result = fetch_team_xg("Arsenal", season=2026)
     assert result is None
+
+
+# ── G-scrapers-4-6: strona meczu nie z podciagu nazwy ──────────────────────
+
+def _mecz(i: int, h: str, a: str, xg_h: float, xg_a: float) -> dict:
+    return {"id": str(i), "isResult": True,
+            "h": {"title": h}, "a": {"title": a},
+            "goals": {"h": "1", "a": "0"},
+            "xG": {"h": str(xg_h), "a": str(xg_a)},
+            "datetime": f"2025-10-{i:02d} 15:00:00"}
+
+
+def _pobierz(matches, team, n):
+    with patch("footstats.scrapers.understat_xg._cache_get", return_value=None), \
+         patch("footstats.scrapers.understat_xg._cache_set"), \
+         patch("footstats.scrapers.understat_xg._SESSION") as mock_sess:
+        mock_sess.get.return_value = _mock_response(matches)
+        return fetch_team_xg(team, season=2025, ostatnie_n=n)
+
+
+def test_wyjazd_do_rywala_z_nazwa_nadrzedna_nie_odwraca_xg():
+    """Druzyna = tytul obecny we wszystkich meczach, takze na wyjezdzie."""
+    mecze = [
+        _mecz(1, "Inter", "Lazio", 2.0, 0.5),        # dom
+        _mecz(2, "Milan", "Inter", 0.4, 1.8),        # wyjazd
+    ]
+    wynik = _pobierz(mecze, "Inter", 2)
+    assert wynik["xg_for_avg"] == pytest.approx(1.9)
+    assert wynik["xga_avg"] == pytest.approx(0.45)
+
+
+def test_pusty_tytul_gospodarza_nie_robi_z_nas_gospodarza():
+    """Stary warunek `h_title.lower() in team_name.lower()` byl True dla ''."""
+    mecze = [
+        _mecz(1, "Arsenal", "Chelsea", 2.0, 1.0),
+        _mecz(2, "", "Arsenal", 0.7, 1.5),           # wyjazd, brak tytulu gosp.
+    ]
+    wynik = _pobierz(mecze, "Arsenal", 2)
+    assert wynik["xg_for_avg"] == pytest.approx((2.0 + 1.5) / 2)
+    assert wynik["xga_avg"] == pytest.approx((1.0 + 0.7) / 2)
+
+
+def test_nazwa_rywala_zawiera_nasza_nazwe():
+    """'Manchester City' ma w sobie 'City' — strona po pelnym tytule, nie podciagu."""
+    mecze = [
+        _mecz(1, "Manchester City", "Leicester City", 0.9, 2.1),   # Leicester na wyjezdzie
+        _mecz(2, "Leicester City", "Brighton", 1.4, 1.0),
+    ]
+    wynik = _pobierz(mecze, "Leicester", 2)
+    assert wynik["xg_for_avg"] == pytest.approx((2.1 + 1.4) / 2)
+    assert wynik["xga_avg"] == pytest.approx((0.9 + 1.0) / 2)
+
+
+def test_jeden_mecz_rozstrzyga_dokladna_nazwa():
+    wynik = _pobierz([_mecz(1, "Chelsea", "Arsenal", 1.1, 2.2)], "Arsenal", 1)
+    assert wynik["xg_for_avg"] == pytest.approx(2.2)
+
+
+def test_nierozstrzygalna_strona_nie_trafia_do_cache():
+    wynik = _pobierz([_mecz(1, "Chelsea", "Arsenal", 1.1, 2.2)], "Gunners FC", 1)
+    assert wynik is None

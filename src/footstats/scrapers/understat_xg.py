@@ -12,6 +12,7 @@ Użycie:
 from __future__ import annotations
 
 import json
+from collections import Counter
 import logging
 import re
 import time
@@ -67,6 +68,27 @@ _TEAM_SLUGS: dict[str, str] = {
     "PSG": "Paris_Saint_Germain",
     "Paris Saint-Germain": "Paris_Saint_Germain",
 }
+
+
+def _tytul_druzyny(mecze: list[dict], team_name: str, slug: str) -> str | None:
+    """Nazwa druzyny, ktorej strone czytamy = tytul obecny w KAZDYM jej meczu.
+
+    Wczesniej strona byla zgadywana podciagiem nazwy (G-scrapers-4-6): pusty
+    tytul gospodarza (`"" in team_name` zawsze True) albo nazwa bedaca podciagiem
+    rywala ("Inter" w "Internazionale") odwracaly xG_for z xGA.
+    Gdy kilka tytulow wystepuje wszedzie (np. 1 mecz albo dwumecz z tym samym
+    rywalem), rozstrzyga dokladna zgodnosc z nazwa/slugiem; inaczej None.
+    """
+    licznik: Counter[str] = Counter()
+    for m in mecze:
+        tytuly = {m.get("h", {}).get("title", ""), m.get("a", {}).get("title", "")}
+        licznik.update(t for t in tytuly if t)
+    wszedzie = [t for t, ile in licznik.items() if ile == len(mecze)]
+    if len(wszedzie) == 1:
+        return wszedzie[0]
+    nazwy = {team_name.strip().lower(), slug.replace("_", " ").lower()}
+    zgodne = [t for t in wszedzie if t.lower() in nazwy]
+    return zgodne[0] if len(zgodne) == 1 else None
 
 
 def _to_slug(team_name: str) -> str:
@@ -412,15 +434,17 @@ def fetch_team_xg(
     historia: list[dict] = []
     xg_for_vals: list[float] = []
     xga_vals: list[float] = []
+    nasz_tytul = _tytul_druzyny(recent, team_name, slug)
 
     for m in recent:
-        # Znajdź ID naszej drużyny
-        # (Understat nie zwraca wprost ID szukanej drużyny w tym kontekście,
-        #  więc sprawdzamy tytuły)
         h_title = m.get("h", {}).get("title", "")
         a_title = m.get("a", {}).get("title", "")
 
-        is_home = slug.replace("_", " ").lower() in h_title.lower() or h_title.lower() in team_name.lower()
+        if not nasz_tytul or nasz_tytul not in (h_title, a_title):
+            _log.warning("Understat: mecz %s bez %r po zadnej stronie — pomijam",
+                         m.get("datetime", "?"), nasz_tytul)
+            continue
+        is_home = h_title == nasz_tytul
 
         xg_data = m.get("xG", {})
         goals_data = m.get("goals", {})
@@ -459,6 +483,10 @@ def fetch_team_xg(
             xg_for_vals.append(xgf_f)
         if xga_f is not None:
             xga_vals.append(xga_f)
+
+    if not historia:
+        _log.warning("[Understat] %s/%d: nie rozpoznano strony w zadnym meczu", slug, season)
+        return None
 
     wynik = {
         "team":        team_name,
