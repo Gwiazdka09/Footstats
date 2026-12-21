@@ -5,7 +5,6 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-import pandas as pd
 from rich.prompt import Prompt, Confirm
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.panel import Panel
@@ -37,6 +36,7 @@ from footstats.core.quick_picks import (
 from footstats.data_fetcher import (
     pobierz_dane, wyswietl_menu_lig_v27, pobierz_dane_apisports,
     _generuj_tabele_z_wynikow,
+    tabela_zerowa,
 )
 from footstats.export.tables import (
     wyswietl_naglowek, wyswietl_tabele, wyswietl_wyniki,
@@ -147,7 +147,7 @@ def main():
                 console.print("[yellow]Tabela rowniez niedostepna – kontynuuje bez rankingu.[/yellow]")
                 # Stworz minimalna tabele z samych nazw druzyn
                 druzyny_min = sorted(set(df_wyniki["gospodarz"]) | set(df_wyniki["goscie"]))
-                df_tabela = pd.DataFrame({"Druzyna": druzyny_min, "Pkt": [0]*len(druzyny_min)})
+                df_tabela = tabela_zerowa(druzyny_min)
 
         break   # Dane OK – wychodzimy z petli
 
@@ -383,7 +383,7 @@ def main():
                     df_t2 = _generuj_tabele_z_wynikow(df_w2)
                     if df_t2 is None or (hasattr(df_t2,'empty') and df_t2.empty):
                         druzyny_min = sorted(set(df_w2["gospodarz"]) | set(df_w2["goscie"]))
-                        df_t2 = pd.DataFrame({"Druzyna": druzyny_min, "Pkt": [0]*len(druzyny_min)})
+                        df_t2 = tabela_zerowa(druzyny_min)
 
                 df_tabela, df_wyniki, df_nadchodzace = df_t2, df_w2, df_n2
                 sys_anal = _reinicjuj_systemy(df_tabela, df_wyniki, n_druzyn, kod_ligi)
@@ -782,7 +782,7 @@ def main():
 
         elif wybor == "d":
             import subprocess, sys as _sys
-            dash_path = Path(__file__).parents[2] / "dashboard.py"
+            dash_path = Path(__file__).parent / "dashboard.py"
             if not dash_path.exists():
                 console.print("[red]Nie znaleziono dashboard.py[/red]")
             else:

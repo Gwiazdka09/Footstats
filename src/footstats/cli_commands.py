@@ -22,6 +22,15 @@ from footstats.ai.analyzer import (
 )
 
 
+def klucz_typu(typ: str) -> str:
+    """Klucz TYP_MAP z typu wpisanego przez czlowieka ("Over 2.5" -> "OVER2.5").
+
+    Kropki zostaja: klucze to "OVER2.5"/"UNDER2.5", a wczesniej usuwane "."
+    dawalo "OVER25", ktorego w mapie nie ma, wiec EV dla O/U bylo zawsze "–" (G-cli-4).
+    """
+    return typ.replace(" ", "").upper()
+
+
 def _wyswietl_ai_pewniaczki(dane: dict, stawka: float = 5.0):
     """Renderuje wynik JSON z ai_analiza_pewniaczki() za pomocą Rich."""
     if "top3" not in dane:
@@ -299,8 +308,7 @@ def _analiza_kuponu(bzzoiro):
                     f"[dim]ML: 1={pw:.0f}%  X={pr:.0f}%  2={pp:.0f}%  "
                     f"BTTS={bt:.0f}%  Ov2.5={o25:.0f}%[/dim]"
                 )
-                typ_k = typ.replace(" ", "").replace(".", "").upper()
-                p_model = probs.get(TYP_MAP.get(typ_k))
+                p_model = probs.get(TYP_MAP.get(klucz_typu(typ)))
 
         console.print("  " + ml_info)
 
