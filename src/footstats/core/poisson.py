@@ -65,9 +65,10 @@ def _macierz(lambda_g: float, lambda_a: float, N: int, rho: float = 0.0) -> tupl
     i 0-1 — Poisson notorycznie zaniza remisy niskobramkowe i zmierzylismy to
     u siebie (1.36 pp na holdoucie, patrz `config.DC_RHO_CLASSIC`).
 
-    Poprawki sumuja sie TOZSAMOSCIOWO do zera, wiec `over25` i `btts` sa od rho
-    NIEZALEZNE — obie te wielkosci licza sie z komorek o sumie goli, ktorej tau
-    nie przesuwa. Pilnuje tego `tests/test_poisson_rho.py`.
+    Poprawki sumuja sie TOZSAMOSCIOWO do zera i wszystkie cztery komorki maja
+    sume goli <= 2, wiec `over25` jest od rho NIEZALEZNE. `btts` od rho ZALEZY:
+    komorka 1-1 nalezy do BTTS, pozostale trzy nie (przy rho<0 BTTS rosnie
+    o |rho|*P(1,1)). Pilnuje tego `tests/test_poisson_rho.py`.
 
     `rho` JEST czescia klucza cache — inaczej pierwsze wywolanie zatruloby
     wszystkie nastepne.
@@ -77,7 +78,9 @@ def _macierz(lambda_g: float, lambda_a: float, N: int, rho: float = 0.0) -> tupl
     pw  = float(np.sum(np.tril(M, -1)))
     pr  = float(np.sum(np.diag(M)))
     pp  = float(np.sum(np.triu(M,  1)))
-    btts = float((1 - pmf_g[0]) * (1 - pmf_a[0]))
+    # BTTS z tej samej macierzy co 1X2: komorka 1-1 nalezy do BTTS i tau ja
+    # przesuwa (G-core-1-1, do 21.12.2026 liczone z brzegowych pmf).
+    btts = float(M[1:, 1:].sum())
     i_idx, j_idx = np.meshgrid(np.arange(N), np.arange(N), indexing="ij")
     over25_raw = 1.0 - float(M[i_idx + j_idx <= 2].sum())
     idx = np.unravel_index(np.argmax(M), M.shape)

@@ -62,14 +62,32 @@ def test_ujemne_rho_podnosi_remis_kosztem_wygranych(para):
 
 
 @pytest.mark.parametrize("para", PARY)
-def test_tau_nie_rusza_over25_ani_btts(para):
+def test_tau_nie_rusza_over25(para):
     """Poprawki tau sumuja sie tozsamosciowo do zera i wszystkie cztery komorki
     maja sume goli <= 2, wiec licznik Over 2.5 jest nietkniety, a mianownik
-    nie drgnie. BTTS liczy sie z brzegowych pmf, wiec tez nie zalezy od tau."""
-    _, _, _, bt0, ov0, *_ = _macierz(para[0], para[1], N, 0.0)
-    _, _, _, bt1, ov1, *_ = _macierz(para[0], para[1], N, -0.13)
+    nie drgnie."""
+    _, _, _, _, ov0, *_ = _macierz(para[0], para[1], N, 0.0)
+    _, _, _, _, ov1, *_ = _macierz(para[0], para[1], N, -0.13)
     assert ov1 == pytest.approx(ov0, abs=1e-12)
-    assert bt1 == pytest.approx(bt0, abs=1e-12)
+
+
+@pytest.mark.parametrize("para", PARY)
+@pytest.mark.parametrize("rho", [-0.13, -0.04, 0.0, 0.06])
+def test_btts_zgodne_z_macierza_jawna(para, rho):
+    """G-core-1-1: komorka 1-1 nalezy do BTTS, a tau ja mnozy przez (1 - rho),
+    wiec BTTS ZALEZY od rho. Do 21.12.2026 liczony z brzegowych pmf — przy
+    rho<0 zanizony o |rho|*P(1,1), niespojny z macierza, z ktorej idzie 1X2."""
+    _, _, _, btts, *_ = _macierz(para[0], para[1], N, rho)
+    m = _jawna(para[0], para[1], rho)
+    assert btts == pytest.approx(float(m[1:, 1:].sum()), abs=2e-4)
+
+
+@pytest.mark.parametrize("para", PARY)
+def test_ujemne_rho_podnosi_btts(para):
+    """Przy rho<0 tau podbija 1-1 (BTTS), a 0-1 i 1-0 (poza BTTS) obniza."""
+    bt0 = _macierz(para[0], para[1], N, 0.0)[3]
+    bt1 = _macierz(para[0], para[1], N, -0.04)[3]
+    assert bt1 > bt0
 
 
 def test_rho_jest_czescia_klucza_cache():
