@@ -40,3 +40,8 @@ def _http_get(endpoint: str, params: dict = None, headers: dict = None, _retry: 
     except requests.Timeout:
         console.print("[red]Timeout - serwer nie odpowiada.[/red]")
         return None
+    except (requests.RequestException, ValueError) as e:
+        # ValueError = uszkodzony JSON w odpowiedzi 200; RequestException = m.in.
+        # ChunkedEncodingError. Wcześniej oba wywracały wołającego.
+        console.print(f"[red]Błąd zapytania football-data: {type(e).__name__}[/red]")
+        return None
