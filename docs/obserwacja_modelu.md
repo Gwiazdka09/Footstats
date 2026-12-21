@@ -211,3 +211,40 @@ przepuszczał takie nogi. Poprawka liczy te linie z λ (`prob_linii_goli`), Over
 bez zmian. Wiersze `predictions` z linią ≠ 2.5 zapisane 22.10–26.10 mają „pewność” bez
 pokrycia w modelu — w raportach kalibracji odcinać datą (match_date/created ≥ 2026-10-27)
 albo wykluczać te linie.
+
+
+## 2026-12-21 — replikacja zaniżania goli: POTWIERDZONA (z opóźnieniem)
+
+Pomiar zaplanowany na 23.11 nie został wtedy wykonany; liczony 21.12 na tym samym
+oknie i według reguły z 23.10, bez zmian w regule. Unikalne mecze (`DISTINCT ON`
+gospodarz, gość, dzień — najnowszy wiersz), `model_log` `poisson-dc` z lambdami,
+`created_at` 2026-10-24 … 2026-11-23.
+
+| | wynik | próg | |
+|---|---|---|---|
+| średnia (gole − λh − λa) | **+0,250** (SE 0,058, n=892) | > 0 | ✓ |
+| z | **+4,32** | ≥ 2,58 | ✓ |
+| efekt | +0,25 gola | ≥ +0,15 | ✓ |
+| Over 2.5 czystego Poissona | 51,2% → 57,8% (+6,6 pp, z=+4,05) | > 0 | ✓ |
+| Over 3.5 czystego Poissona | 30,0% → 35,0% (+5,0 pp, z=+3,32) | > 0 | ✓ |
+
+Pozostałe linie w tę samą stronę: Over 0.5 +2,8 pp, Over 1.5 +5,0 pp, Over 4.5 +2,5 pp.
+
+Informacyjnie, poza regułą — okno po replikacji 2026-11-24 … 2026-12-20 (n=481):
++0,139 gola (z=+1,74), Over 2.5 +3,5 pp (z=+1,59), Over 3.5 +4,5 pp (z=+2,20).
+Kierunek ten sam, efekt mniejszy o połowę.
+
+**Uwaga o zasięgu:** lambdy w `model_log` są sprzed mieszania z Bzzoiro (waga rynku 0,70),
+więc korekta λ dotyka 30% udziału Poissona w zapisanych prawdopodobieństwach.
+
+**Reguła korekty λ — ustalona Z GÓRY (2026-12-21), przed liczeniem:**
+- Korekta: jeden mnożnik `k` na obie lambdy, `k = Σ gole / Σ (λh + λa)` dopasowany
+  WYŁĄCZNIE na oknie replikacji (24.10–23.11).
+- Test out-of-sample: okno 2026-11-24 … 2026-12-20 (n≈481), te same reguły wyboru wierszy.
+- Miara główna: log-loss Over 2.5 z macierzy `prob_linii_goli` — λ vs k·λ, różnica
+  sparowana na mecz z błędem standardowym.
+- Miara pomocnicza: NLL sumy goli (Poisson z λh+λa vs k·(λh+λa)).
+- Akceptacja: poprawa log-loss Over 2.5 z ≥ 2,0 ORAZ efekt ≥ 0,002 na mecz ORAZ NLL sumy
+  goli nie gorszy. Inaczej korekty nie proponujemy, a pomiar powtarzamy na nowym oknie.
+- Spełnione → PR z `k` (rynki golowe), wdrożenie dopiero po zakończeniu pomiaru wagi
+  rynku (start 18.12, ~14 dni), decyzja właściciela.
