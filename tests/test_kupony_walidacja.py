@@ -3,7 +3,7 @@
 Izolacja: place_coupon na atrapie połączenia (zero Neona), manual/ranking/user_stats
 na plikowej SQLite z adapterem zgodnym z utils.db._Conn. Zero Telegrama.
 """
-from datetime import date
+from datetime import datetime, timezone
 import logging
 import sqlite3
 
@@ -62,7 +62,13 @@ def fake(monkeypatch):
     return f
 
 
-_DZIS = date.today().isoformat()
+def _dzis() -> str:
+    """Dziś w UTC, liczone przy KAŻDYM wywołaniu — jak `_data_nogi` w API.
+
+    Stała modułu liczona przy imporcie i w czasie lokalnym psuła 7 testów,
+    gdy przebieg CI przekroczył północ UTC (21.12.2026, PR #155).
+    """
+    return datetime.now(timezone.utc).date().isoformat()
 
 
 def _sel(odds: float = 1.05) -> SelectionItem:
@@ -71,7 +77,7 @@ def _sel(odds: float = 1.05) -> SelectionItem:
 
 def _place(**kw):
     dane = {"selections": [_sel()], "total_odds": 1.05, "stake_pln": 10.0,
-            "match_date": _DZIS}
+            "match_date": _dzis()}
     dane.update(kw)
     return place_coupon(PlaceCouponRequest(**dane), user_id=1)
 
@@ -145,9 +151,10 @@ def test_place_zla_data_422(fake, data):
 
 @pytest.mark.parametrize("sufiks", ["", "T18:30:00", " 18:30:00"])
 def test_place_poprawna_data_ok(fake, sufiks):
-    res = _place(match_date=_DZIS + sufiks)
+    dzien = _dzis()
+    res = _place(match_date=dzien + sufiks)
     assert res["ok"] is True
-    assert fake.inserty[0][8] == _DZIS
+    assert fake.inserty[0][8] == dzien
 
 
 def test_place_poprawny_kupon_przechodzi(fake):
