@@ -248,3 +248,18 @@ więc korekta λ dotyka 30% udziału Poissona w zapisanych prawdopodobieństwach
   goli nie gorszy. Inaczej korekty nie proponujemy, a pomiar powtarzamy na nowym oknie.
 - Spełnione → PR z `k` (rynki golowe), wdrożenie dopiero po zakończeniu pomiaru wagi
   rynku (start 18.12, ~14 dni), decyzja właściciela.
+
+**Wynik testu korekty (2026-12-21, po zapisaniu reguły):** `k = 1,0908` (train n=892),
+test out-of-sample n=481:
+
+| miara | poprawa na mecz | SE | z |
+|---|---|---|---|
+| Over 2.5 log-loss (główna) | +0,00063 | 0,00544 | +0,12 |
+| NLL sumy goli | +0,00129 | 0,00695 | +0,19 |
+| Over 1.5 log-loss | +0,00011 | 0,00454 | +0,02 |
+| Over 3.5 log-loss | +0,00430 | 0,00566 | +0,76 |
+
+**Reguła NIE spełniona** (z=0,12 < 2,0; efekt 0,0006 < 0,002). Kierunek poprawny we
+wszystkich miarach, ale poza oknem replikacji zaniżanie spadło o połowę i korekta nie daje
+mierzalnego zysku. **Korekty λ nie proponujemy.** Następny pomiar: to samo `k` i ta sama
+reguła na oknie 2026-12-21 … 2027-01-31.
