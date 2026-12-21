@@ -187,3 +187,12 @@ def test_krzywa_bankrolla_roi_narastajace():
 def test_od_kiedy_pauza_brak_daty():
     assert dd.od_kiedy_pauza({"paused_at": None}) == "?"
     assert dd.od_kiedy_pauza({"paused_at": "2026-12-21T01:02:03"}) == "2026-12-21T01:02"
+
+
+def test_dashboard_tylko_na_loopback():
+    """Dashboard bez logowania (pauza agenta) nie moze sluchac na 0.0.0.0."""
+    import tomllib
+    zrodlo = Path(cli_mod.__file__).read_text(encoding="utf-8")
+    assert '"--server.address", "127.0.0.1"' in zrodlo
+    cfg = Path(cli_mod.__file__).parents[2] / ".streamlit" / "config.toml"
+    assert tomllib.loads(cfg.read_text(encoding="utf-8"))["server"]["address"] == "127.0.0.1"

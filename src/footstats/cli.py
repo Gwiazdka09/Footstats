@@ -793,7 +793,9 @@ def main():
                 )
                 try:
                     subprocess.Popen(
-                        [_sys.executable, "-m", "streamlit", "run", str(dash_path)],
+                        # Tylko loopback: dashboard nie ma logowania, a umie pauzowac agenta.
+                        [_sys.executable, "-m", "streamlit", "run", str(dash_path),
+                         "--server.address", "127.0.0.1"],
                         creationflags=subprocess.CREATE_NEW_CONSOLE if hasattr(subprocess, "CREATE_NEW_CONSOLE") else 0,
                     )  # fire-and-forget streamlit dashboard
                     console.print("[green]Dashboard uruchomiony w nowym oknie (http://localhost:8501)[/green]")
