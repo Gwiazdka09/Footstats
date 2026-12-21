@@ -1744,3 +1744,190 @@ Pliki nieprzeczytane: brak (wszystkie pliki zakresu przeczytane; pomocniczo spra
 - Zysk: Usuwa powieloną, mylącą logikę „value betting” z warstwy scraperów, ułatwia bezpośrednie podpięcie kursów STS pod `odds_store`/`clv_tracker` i zapobiega cichym rozjazdom kontraktu słownika predykcji takim jak `G-scrapers-5-1` — mierzalne brakiem duplikacji obliczeń EV poza `core/` i 100% zgodnością schematu w testach integracyjnych.
 - Koszt/ryzyko: średni — przed zmianą zwracanych pól trzeba sprawdzić ewentualnych konsumentów `porownaj_z_predykcjami` i `dopasuj_do_predykcji` (ew. zostawić cienki wrapper wsteczny).
 
+
+## scrapers-6 (2026-12-19)
+
+Przejrzane pliki (9): [base_playwright.py](file:///F:/bot/Footstats/src/footstats/scrapers/base_playwright.py) (344), [sofascore_odds.py](file:///F:/bot/Footstats/src/footstats/scrapers/sofascore_odds.py) (260), [player_stats.py](file:///F:/bot/Footstats/src/footstats/scrapers/player_stats.py) (239), [flashscore_match.py](file:///F:/bot/Footstats/src/footstats/scrapers/flashscore_match.py) (128), [browser_fetch.py](file:///F:/bot/Footstats/src/footstats/scrapers/browser_fetch.py) (116), [referee_db.py](file:///F:/bot/Footstats/src/footstats/scrapers/referee_db.py) (106), [zawodtyper_referees.py](file:///F:/bot/Footstats/src/footstats/scrapers/zawodtyper_referees.py) (91), [lineup_scraper.py](file:///F:/bot/Footstats/src/footstats/scrapers/lineup_scraper.py) (60), [base.py](file:///F:/bot/Footstats/src/footstats/scrapers/base.py) (42).
+Pliki nieprzeczytane: brak (cały przydzielony zakres przeczytany).
+
+### G-scrapers-6-1 · `flashscore_match.search_flashscore_match_id` przekazuje `Locator` do `page.evaluate()` (zawsze rzuca `TypeError`) i żaden `except` w pliku nie łapie `PWError`
+- Status: POTWIERDZONE–ODŁOŻONE — `page.evaluate` z `Locator` realny, ale FlashScore woła się tylko z `_enrichuj_finalna_faza`, która wychodzi przy zamkniętej bramce AF (`APISPORTS_ENABLED=0` na prod)
+- Miejsce: [flashscore_match.py:100-108](file:///F:/bot/Footstats/src/footstats/scrapers/flashscore_match.py#L100-L108) (oraz [flashscore_match.py:14-20](file:///F:/bot/Footstats/src/footstats/scrapers/flashscore_match.py#L14-L20), [flashscore_match.py:45-46](file:///F:/bot/Footstats/src/footstats/scrapers/flashscore_match.py#L45-L46), [flashscore_match.py:87](file:///F:/bot/Footstats/src/footstats/scrapers/flashscore_match.py#L87), [flashscore_match.py:121](file:///F:/bot/Footstats/src/footstats/scrapers/flashscore_match.py#L121))
+- Kod:
+  ```python
+  match_links = page.locator("a.eventRowLink").all()
+  for l in match_links:
+      row_text = page.evaluate("(el) => el.closest('.event__match').innerText", l).lower()
+  ```
+- Problem: (1) `page.locator(...).all()` zwraca obiekty `Locator`, których `page.evaluate(expr, arg)` w Playwright Python nie serializuje (do ewaluacji na elemencie służy `l.evaluate(...)`, nie `page.evaluate(..., l)`). Pierwsza iteracja zawsze rzuca `TypeError`, łapany w `:108` — więc `search_flashscore_match_id()` i `scrape_match_with_search()` zawsze zwracają `None` / `{"success": False}`. (2) Plik w ogóle nie importuje `playwright.sync_api.Error` (`PWError`, dziedziczy bezpośrednio po `Exception`, nie po `RuntimeError`). Błąd sieci (`net::ERR_*`), crash Chromium, `Strict mode violation` na `page.get_by_text("SKŁADY", exact=True).click()` (`:45`) lub `el.closest(...) == null` ucieka jako nieobsłużony wyjątek ze wszystkich czterech bloków `try`. (3) Flaga `_PLAYWRIGHT_OK` (`:16,:20`) nigdzie nie jest sprawdzana przed `with sync_playwright() as p:` (`:37,:113`), a dopasowanie `away.lower()[:5] in row_text` bez daty i roli myli drużyny o wspólnym prefiksie (`"real "`, `"manch"`, `"inter"`, `"atlet"`).
+- Pewność: wysoka
+
+### G-scrapers-6-2 · `flashscore_match.scrape_flashscore_match_details` ma pustą gałąź absencji (`pass`), zepsuty regex HTML i zwraca `success=True` przy pustych danych
+- Status: ODŁOŻONE — jak G-scrapers-6-1 (ścieżka za bramką AF)
+- Miejsce: [flashscore_match.py:52-84](file:///F:/bot/Footstats/src/footstats/scrapers/flashscore_match.py#L52-L84)
+- Kod:
+  ```python
+  ref_match = re.search(r"Sędzia:.*?>(.*?)<", content, re.IGNORECASE | re.DOTALL)
+  if ref_match: result["referee"] = ref_match.group(1).split("(")[0].strip()
+  ...
+  if not result["referee"]:
+      ...  # jedyny fallback dla referee ORAZ stadium
+  result["success"] = True
+  ```
+- Problem: (1) Gałąź parsująca sekcję `Nie zagra` (`:61-72`) kończy się literalnym `pass`, więc `result["absences"]` jest zawsze `{"home": [], "away": []}` mimo bezwarunkowego `result["success"] = True` w `:84` (nawet gdy `referee` i `stadium` też są `None`). (2) Regex `r"Sędzia:.*?>(.*?)<"` zatrzymuje się na pierwszym `>` zamykającym etykietę (`<span>Sędzia:</span><span>Nazwisko</span>` → grupa 1 to pusty ciąg między tagami) albo przechwytuje przypadkowy tekst między znacznikami, gdy fraza pojawi się w JSON/skrypcie. (3) Fallback DOM w `:76` sprawdza wyłącznie `if not result["referee"]:`, więc jeśli `referee` ustawiło się na niepusty ciąg (nawet śmieć z regexa), fallback dla `stadium` nigdy się nie wykona.
+- Pewność: wysoka
+
+### G-scrapers-6-3 · `zawodtyper_referees` wysyła `avg_goals=0.0` i `home_win_pct=0.0`, a `referee_db.upsert_referee` nadpisuje nimi bazę i wyłącza sygnał `BRAMKOWY`
+- Status: NAPRAWIONE — PR #155 (ZawodTyper wysyła None; `upsert_referee` z `COALESCE`). Dziś bez efektu w predykcjach: sygnał sędziego liczony tylko w ścieżce za bramką AF
+- Miejsce: [zawodtyper_referees.py:72-79](file:///F:/bot/Footstats/src/footstats/scrapers/zawodtyper_referees.py#L72-L79) oraz [referee_db.py:36-45](file:///F:/bot/Footstats/src/footstats/scrapers/referee_db.py#L36-L45)
+- Kod:
+  ```python
+  # zawodtyper_referees.py:72-79
+  "avg_goals": 0.0, # Zawodtyper nie podaje
+  "home_win_pct": 0.0,
+  ...
+  upsert_referee(name, stats)
+  # referee_db.py:40-41
+  avg_goals    = excluded.avg_goals,
+  home_win_pct = excluded.home_win_pct,
+  ```
+- Problem: `zawodtyper_referees` nie zna średniej goli ani `%` wygranych gospodarzy, ale przekazuje `0.0` zamiast `None`, a `upsert_referee()` bezwarunkowo nadpisuje kolumny w produkcyjnej tabeli `referees` (brak `COALESCE`). Każde uruchomienie `fetch_referees_zawodtyper()` zeruje istniejące `avg_goals` w bazie, przez co `referee_db.signal_from_stats()` (`avg_g > 3.0`, [referee_db.py:85](file:///F:/bot/Footstats/src/footstats/scrapers/referee_db.py#L85)) nie zwróci już `"BRAMKOWY"` dla żadnego sędziego z tego źródła. Dodatkowo `zawodtyper_referees.py:60-82` nie pomija pustego `name` (ryzyko wpisania wiersza podsumowania jako `name=""`), a przy braku czerwonych kartek zapisanym jako `"-"` lub `""` `int(reds_str)` wpada w ciche `except ValueError: pass` i gubi całego sędziego bez logu.
+- Pewność: wysoka
+
+### G-scrapers-6-4 · `zawodtyper_referees` rzuca nieobsłużony `NameError` bez Playwrighta, nie zamyka przeglądarki w `finally` i trzyma driver otwarty podczas ~150 DDL+INSERT w Postgresie
+- Status: CZĘŚCIOWO — PR #155 (brak Playwrighta → return zamiast NameError; `browser.close` w `finally`). DDL przy każdym INSERT → P-scrapers-6-2
+- Miejsce: [zawodtyper_referees.py:7-10](file:///F:/bot/Footstats/src/footstats/scrapers/zawodtyper_referees.py#L7-L10), [zawodtyper_referees.py:29-40](file:///F:/bot/Footstats/src/footstats/scrapers/zawodtyper_referees.py#L29-L40), [zawodtyper_referees.py:86-88](file:///F:/bot/Footstats/src/footstats/scrapers/zawodtyper_referees.py#L86-L88) (oraz [referee_db.py:28-31](file:///F:/bot/Footstats/src/footstats/scrapers/referee_db.py#L28-L31))
+- Kod:
+  ```python
+  try:
+      from playwright.sync_api import Error as PlaywrightError, sync_playwright
+  except ImportError:
+      PlaywrightError = RuntimeError
+  ...
+  with sync_playwright() as p:
+      browser = p.chromium.launch(headless=True)
+  ```
+- Problem: (1) W gałęzi `except ImportError` nie zdefiniowano `sync_playwright` — w obrazie bez Playwrighta (`Dockerfile.api`) wywołanie `fetch_referees_zawodtyper()` kończy się nieobsłużonym `NameError`, którego `except (PlaywrightError, ValueError, RuntimeError)` w `:86` nie przechwytuje. (2) `browser.close()` (`:39`) nie jest w `try...finally`, więc błąd w `page.goto()`/`page.content()` pomija zamknięcie przeglądarki. (3) Cała pętla parsowania i zapisu do Supabase (`:41-84`) leży wewnątrz `with sync_playwright() as p:`, utrzymując proces drivera podczas setek transakcji — a `upsert_referee()` (`referee_db.py:29`) w każdej iteracji otwiera dwa osobne połączenia z puli (najpierw `init_referee_table()` z `CREATE TABLE IF NOT EXISTS`, potem `INSERT`).
+- Pewność: wysoka
+
+### G-scrapers-6-5 · `sofascore_odds.fetch_odds` pomija wyłącznik `sofascore_zablokowany()` i obchodzi jego strażnika w `find_team_id`
+- Status: NAPRAWIONE — PR #155 (`fetch_odds` sprawdza `sofascore_zablokowany()`)
+- Miejsce: [sofascore_odds.py:25-30](file:///F:/bot/Footstats/src/footstats/scrapers/sofascore_odds.py#L25-L30) oraz [sofascore_odds.py:225-244](file:///F:/bot/Footstats/src/footstats/scrapers/sofascore_odds.py#L225-L244)
+- Kod:
+  ```python
+  own_session = page is None
+  if own_session:
+      sess = _sofa_session()
+      if sess is None:
+          return None
+      p, browser, page = sess
+  try:
+      team_id = find_team_id(home, page)
+  ```
+- Problem: `form_scraper` ustawia flagę `_SOFA_ZABLOKOWANY` po pierwszym 403 z IP Cloud Run, a `find_team_id()` sprawdza `sofascore_zablokowany()` tylko gdy sam tworzy sesję (`if own_session:`, [form_scraper.py:173-179](file:///F:/bot/Footstats/src/footstats/scrapers/form_scraper.py#L173-L179)). `sofascore_odds.fetch_odds()` nie importuje ani nie sprawdza `sofascore_zablokowany()`, więc gdy SofaScore już zablokował proces, `fetch_odds()` dla każdego kolejnego meczu bez kursów nadal uruchamia nowego Chromium, przekazuje nie-`None` `page` do `find_team_id(home, page)` (omijając strażnika) i wykonuje kolejne z góry skazane na 403 żądania sieciowe. Dodatkowo `_load_cache(event_id)` (`:247`) wywoływane jest dopiero po starcie Chromium i dwóch requestach sieciowych (`find_team_id`, `_find_event_id`).
+- Pewność: wysoka
+
+### G-scrapers-6-6 · `base_playwright.zaloguj` zeruje `playwright_circuit` przy porażce logowania, a `SUPERBET_CONFIG` nie nadpisuje `login_button_selector`
+- Status: ODŁOŻONE — `zaloguj` używane tylko przez superbet (flaga `--bb`, nieużywana na prod)
+- Miejsce: [base_playwright.py:177-179](file:///F:/bot/Footstats/src/footstats/scrapers/base_playwright.py#L177-L179), [base_playwright.py:222-224](file:///F:/bot/Footstats/src/footstats/scrapers/base_playwright.py#L222-L224), [base_playwright.py:271-336](file:///F:/bot/Footstats/src/footstats/scrapers/base_playwright.py#L271-L336)
+- Kod:
+  ```python
+  # SUPERBET_CONFIG (:222-224) — brak nadpisania login_button_selector ("Zaloguj się")
+  login_trigger_selector="button:has-text('Zaloguj'), a:has-text('Zaloguj')",
+  login_success_hidden="button:has-text('Zaloguj')",
+  ...
+  # zaloguj (:327-328)
+  with playwright_circuit:
+      return _zaloguj_impl(page, cfg)
+  ```
+- Problem: (1) `CircuitBreaker.__exit__` ([circuit_breaker.py:86-91](file:///F:/bot/Footstats/src/footstats/core/circuit_breaker.py#L86-L91)) traktuje wyjście bez wyjątku jako sukces (`_po_sukcesie()`, zerowanie `_failures` i przejście `HALF_OPEN → CLOSED`). W `_zaloguj_impl()` brak danych w `.env` (`:276`), timeout na formularzu (`:290`) i niepotwierdzone logowanie (`:322`) zwracają `False` bez rzucania wyjątku, więc nieudane logowania resetują circuit breaker zamiast zbliżać go do otwarcia. (2) Pętle wypełniania e-maila (`:292-297`) i hasła (`:301-306`) nie sprawdzają, czy którekolwiek pole zostało wypełnione — po wyczerpaniu selektorów kod wysyła pusty formularz (3 próby `retry_with_backoff`). (3) `SUPERBET_CONFIG` nadpisał trigger i warunek ukrycia na `"Zaloguj"`, ale zostawił domyślny `login_button_selector="button:has-text('Zaloguj się')"` — jeśli przycisk na Superbet ma etykietę `"Zaloguj"`, `_click_login` zawsze kończy się 3× `PWTimeout`.
+- Pewność: wysoka
+
+### G-scrapers-6-7 · `base_playwright.page_context` przy każdym `PWTimeout`/`PWError` robi screenshot w CWD z 30-sekundowym timeoutem (uderza w `browser_fetch`)
+- Status: ODŁOŻONE — screenshot tylko w ścieżce błędu; do zrobienia razem z P-scrapers-6-1
+- Miejsce: [base_playwright.py:112-129](file:///F:/bot/Footstats/src/footstats/scrapers/base_playwright.py#L112-L129) (wywoływane m.in. przez [browser_fetch.py:73-74](file:///F:/bot/Footstats/src/footstats/scrapers/browser_fetch.py#L73-L74), [browser_fetch.py:103-104](file:///F:/bot/Footstats/src/footstats/scrapers/browser_fetch.py#L103-L104))
+- Kod:
+  ```python
+  page.set_default_timeout(DEFAULT_TIMEOUT_MS)
+  yield page
+  except PWTimeout as e:
+      logger.error("[PW] Timeout (> %dms): %s", DEFAULT_TIMEOUT_MS, e)
+      if page:
+          try:
+              page.screenshot(path=f"pw_timeout_{_znacznik_czasu()}.png")
+  ```
+- Problem: `page.screenshot()` nie dostaje krótkiego `timeout=` (np. 3000 ms), więc dziedziczy `DEFAULT_TIMEOUT_MS = 30000`. Gdy strona wisi (np. timeout w `browser_fetch.pobierz_html()` / `pobierz_zmienne_js()`), obsługa wyjątku potrafi zablokować przebieg na kolejne 30 s na samym screenshocie (ignorując także krótszy `timeout_ms` przekazany przez wywołującego). Ponadto pliki `pw_timeout_*.png` / `pw_error_*.png` lądują bezpośrednio w CWD zamiast w `katalog_cache`, bez rotacji i czyszczenia — w kontenerze Cloud Run odkładają się w pamięciowym systemie plików przy każdym błędzie sieci.
+- Pewność: wysoka
+
+### G-scrapers-6-8 · `player_stats.fetch_league_squad` po błędzie w środku paginacji cicho zapisuje uciętą kadrę, a `refresh_tracked_leagues` liczy zły sezon dla lig kalendarzowych
+- Status: ODŁOŻONE — `refresh_tracked_leagues` za `FOOTSTATS_REFRESH_PLAYERS=1` i bramką AF; oba wyłączone na prod
+- Miejsce: [player_stats.py:134-175](file:///F:/bot/Footstats/src/footstats/scrapers/player_stats.py#L134-L175) oraz [player_stats.py:207-215](file:///F:/bot/Footstats/src/footstats/scrapers/player_stats.py#L207-L215)
+- Kod:
+  ```python
+  while strona <= min(ostatnia, max_stron):
+      payload = _klient._get("/players", params={..., "page": strona}, bez_cache=True)
+      if strona == 1 and not (payload or {}).get("response"):
+          return []
+      wiersze.extend(parse_players_page(payload))
+      ostatnia = max(ostatnia, int(((payload or {}).get("paging") or {}).get("total") or 1))
+      strona += 1
+  ```
+- Problem: (1) Gdy strona 1 się powiedzie (`paging.total == 34`), a na stronie 3 API-Football zwróci `None` (wyczerpany budżet, zatrzaśnięta bramka `apisports_gate`, błąd sieci), pętla nie przerywa ani nie loguje `WARNING` — wykonuje pozostałe 31 pustych iteracji i zwraca częściową listę graczy, którą `refresh_league_squad()` bez walidacji kompletności zapisuje do `player_db` (zafałszowując mianownik `goal_share` dokładnie tak, jak funkcja miała zapobiegać). Brak też ostrzeżenia przy obcięciu przez `max_stron`. (2) `refresh_tracked_leagues()` liczy `season = now.year if now.month > 6 else now.year - 1` dla wszystkich lig z `_APISPORTS_LIGI` — dla lig wiosna–jesień (`MLS`, `BSA`) od stycznia do czerwca pobiera poprzedni sezon zamiast trwającego; wywołuje też `refresh_league_players` (`/players/topscorers`), którego rekordy (1–4 strzelców na drużynę) są i tak w 100% odrzucane przez `player_db.MIN_SKLAD = 8` ([player_db.py:55-62](file:///F:/bot/Footstats/src/footstats/core/player_db.py#L55-L62)). (Uwaga: na prod obecnie nieaktywne przez `APISPORTS_ENABLED=0`, ale uderza przy każdym włączeniu/backfillu AF.)
+- Pewność: wysoka
+
+### G-scrapers-6-9 · `lineup_scraper.get_lineup` crashuje na `null` w JSON poza blokiem `try`, omija budżet/detekcję zawieszenia AF i mylnie interpretuje `missing_key_players`
+- Status: ODŁOŻONE — `get_lineup` za bramką AF
+- Miejsce: [lineup_scraper.py:20-48](file:///F:/bot/Footstats/src/footstats/scrapers/lineup_scraper.py#L20-L48)
+- Kod:
+  ```python
+  data = resp.json().get("response", [])
+  except requests.RequestException:
+      return None
+  if len(data) < 2:
+      return None
+  ...
+  players = [p["player"]["name"] for p in entry.get("startXI", [])]
+  missing = len(players) < 11
+  ```
+- Problem: (1) Gdy API-Football zwróci `"response": null`, `"startXI": null`, `"team": null` lub element bez `"player"/"name"`, kod poza blokiem `try` rzuca nieobsłużony `TypeError`/`KeyError`/`AttributeError` zamiast zwrócić `None`. (2) Bezpośrednie `requests.get` (z pominięciem `APIFootball._get`) przy włączonym `APISPORTS_ENABLED=1` nie wywołuje `apisports_gate.blad_konta()` na HTTP 200 z `errors` (nie zatrzaskuje bramki przy zawieszonym koncie) i nie zlicza żądania w budżecie. (3) `sides = ("home", "away")` na ślepo przypisuje `data[0] → home`, `data[1] → away` bez sprawdzenia `team.id`, a `missing_key_players = len(players) < 11` wykrywa wyłącznie ucięty rekord API (kontuzja kluczowego gracza nie zmniejsza liczebności wyjściowej jedenastki poniżej 11). (Na prod obecnie odcięte przez `APISPORTS_ENABLED=0` w `_naglowek_af`.)
+- Pewność: wysoka
+
+### G-scrapers-6-10 · `base._http_get` nie przechwytuje `JSONDecodeError`, `ChunkedEncodingError` ani innych podklas `RequestException`
+- Status: NAPRAWIONE — PR #155 (`_http_get` łapie `RequestException` i `ValueError`)
+- Miejsce: [base.py:13-42](file:///F:/bot/Footstats/src/footstats/scrapers/base.py#L13-L42)
+- Kod:
+  ```python
+  if r.status_code == 200:
+      return r.json()
+  ...
+  except requests.ConnectionError:
+      return None
+  except requests.Timeout:
+      return None
+  ```
+- Problem: Funkcja deklaruje kontrakt `-> dict | None`, ale łapie tylko `ConnectionError` i `Timeout`. Gdy `api.football-data.org` zwróci HTTP 200 z niepoprawnym JSON-em (np. stroną błędu proxy/HTML) lub zerwie strumień w trakcie odczytu body, `r.json()` / `requests.get()` rzuca `requests.exceptions.JSONDecodeError`, `ChunkedEncodingError` albo `ContentDecodingError` — żadna z nich nie dziedziczy po `ConnectionError`/`Timeout`, więc wyjątek ucieka nieobsłużony. Dodatkowo przy `_retry >= 3` na HTTP 429 (`:16-25`) najpierw wypisuje komunikat o wznowieniu za 62 s, a zaraz potem przerywa i zwraca `None`.
+- Pewność: wysoka
+
+---
+
+### P-scrapers-6-1 · Współdzielona sesja przeglądarki w `browser_fetch.py` i ujednolicenie `zawodtyper_referees`/`flashscore_match` na `base_playwright`
+- Status: ODŁOŻONY — jak P-scrapers-4-1/5-2: jedna migracja na `base_playwright` dla wszystkich scraperów
+- Miejsce: [browser_fetch.py:50-116](file:///F:/bot/Footstats/src/footstats/scrapers/browser_fetch.py#L50-L116) (oraz [base_playwright.py:96-143](file:///F:/bot/Footstats/src/footstats/scrapers/base_playwright.py#L96-L143), [zawodtyper_referees.py:29-40](file:///F:/bot/Footstats/src/footstats/scrapers/zawodtyper_referees.py#L29-L40))
+- Pomysł: Dodać w `browser_fetch.py` opcjonalny parametr `page=None` (i context manager sesji) pozwalający pobrać serię stron (np. 5 lig Understat) w jednym procesie Chromium zamiast startować i zamykać przeglądarkę na każdy URL. W `base_playwright.page_context()` dodać `screenshot_dir: Path | None = None` (domyślnie wyłączone albo w `katalog_cache` z `timeout=3000`) i przenieść `zawodtyper_referees.py` z ręcznego `sync_playwright()` na `browser_context`/`page_context`.
+- Zysk: Mniej startów Chromium (niższe zużycie RAM i szybsza faza xG w `footstats-jobs`), koniec niekontrolowanego odkładania `pw_*.png` w CWD i jednolita obsługa `PWError`/`PWTimeout` oraz braku Playwrighta (zamyka `G-scrapers-6-4` i `G-scrapers-6-7`). Mierzalne czasem pobrania lig Understat i liczbą procesów Chromium w logach joba.
+- Koszt/ryzyko: mały — zachowuje wsteczną kompatybilność istniejących sygnatur `pobierz_html()` / `pobierz_zmienne_js()`.
+
+### P-scrapers-6-2 · Batchowy `upsert_referees` z `COALESCE`, jednorazowy DDL i znormalizowane dopasowanie sędziów w `referee_db.py`
+- Status: ODŁOŻONY — `COALESCE` przyjęty w #155; batch i jednorazowy DDL gdy ZawodTyper zacznie ważyć w czasie joba
+- Miejsce: [referee_db.py:24-87](file:///F:/bot/Footstats/src/footstats/scrapers/referee_db.py#L24-L87) (oraz [zawodtyper_referees.py:68-82](file:///F:/bot/Footstats/src/footstats/scrapers/zawodtyper_referees.py#L68-L82))
+- Pomysł: Zamiast wołać `init_referee_table()` przed każdym `SELECT`/`INSERT`, przenieść DDL `referees` do `db/schema.py` (lub wykonać raz na proces), dodać `upsert_referees(rows)` w jednej transakcji z `COALESCE(excluded.avg_goals, referees.avg_goals)` i `COALESCE(excluded.home_win_pct, referees.home_win_pct)` (przy `None` zamiast `0.0` z ZawodTypera). W `get_referee()` dopasowywać sędziów po znormalizowanym nazwisku (bez diakrytyków, obsługa `"S. Marciniak"` ↔ `"Szymon Marciniak"`), a w `signal_from_stats()` dodać minimalną próbę `n_matches >= 5`.
+- Zysk: Eliminuje ~300 zbędnych round-tripów/DDL przy odświeżaniu sędziów w Supabase, naprawia zerowanie `avg_goals` (`G-scrapers-6-3`), podnosi odsetek trafień między źródłami o różnym zapisie nazwisk i usuwa szum z sędziów po 1–2 meczach. Mierzalne czasem działania `fetch_referees_zawodtyper()` i spadkiem udziału `"NIEZNANY"` w logach pipeline'u.
+- Koszt/ryzyko: mały — zgodne z obecnym schematem tabeli `referees` w Postgresie.
+
+### P-scrapers-6-3 · Cache kursów przed startem Chromium w `sofascore_odds.py` i audyt martwych ścieżek (`flashscore_match`, `lineup_scraper`, AF w `player_stats`)
+- Status: PRZYJĘTY CZĘŚCIOWO — audyt martwych ścieżek zrobiony w tej tablicy (FlashScore/lineup/player_stats za bramką AF); cache kursów odłożony
+- Miejsce: [sofascore_odds.py:218-260](file:///F:/bot/Footstats/src/footstats/scrapers/sofascore_odds.py#L218-L260) (oraz [flashscore_match.py](file:///F:/bot/Footstats/src/footstats/scrapers/flashscore_match.py), [lineup_scraper.py](file:///F:/bot/Footstats/src/footstats/scrapers/lineup_scraper.py), [player_stats.py](file:///F:/bot/Footstats/src/footstats/scrapers/player_stats.py))
+- Pomysł: W `sofascore_odds.fetch_odds()` sprawdzać `sofascore_zablokowany()` oraz cache na kluczu `(normalize_team_name(home), normalize_team_name(away), data)` przed wywołaniem `_sofa_session()`, zamiast odpalać przeglądarkę i dwa żądania tylko po to, by poznać `event_id` i trafić w lokalny cache. Równolegle sprawdzić wywołania `flashscore_match.py` (z niedziałającym wyszukiwaniem i pustymi absencjami) oraz `lineup_scraper.py` (wyłączonego przez `APISPORTS_ENABLED=0`) i zarchiwizować lub usunąć martwe moduły zamiast utrzymywać je obok działających ścieżek Bzzoiro/FotMob/ESPN.
+- Zysk: Zero uruchomień Chromium przy trafieniu w cache lub przy blokadzie IP SofaScore (mierzalne czasem fallbacku kursów i liczbą wywołań `_sofa_session`) oraz mniejsza powierzchnia martwego kodu bez pułapek typu `success=True` na pustych wynikach.
+- Koszt/ryzyko: mały — zmiana klucza cache w `sofascore_odds.py` jest lokalna dla jednego pliku, a usunięcie nieużywanych modułów wymaga tylko wcześniejszej weryfikacji importów.
+
