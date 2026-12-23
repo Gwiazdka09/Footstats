@@ -39,8 +39,8 @@ def upsert_referee(name: str, stats: dict) -> None:
                 country      = excluded.country,
                 avg_yellow   = excluded.avg_yellow,
                 avg_red      = excluded.avg_red,
-                avg_goals    = excluded.avg_goals,
-                home_win_pct = excluded.home_win_pct,
+                avg_goals    = COALESCE(excluded.avg_goals, referees.avg_goals),
+                home_win_pct = COALESCE(excluded.home_win_pct, referees.home_win_pct),
                 n_matches    = excluded.n_matches,
                 updated_at   = excluded.updated_at
             """,

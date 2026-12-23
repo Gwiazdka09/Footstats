@@ -15,6 +15,7 @@ FlashScore w tym frameworku jest redundancją FT (AF dostarcza HT).
 """
 from __future__ import annotations
 
+import html as _html
 import logging
 import re
 import time
@@ -60,8 +61,8 @@ class FlashScoreSource:
             if not html:
                 return []
             return self._parsuj_mobi_html(html, date)
-        except (requests.RequestException, OSError, ValueError, KeyError):
-            log.debug("flashscore.mobi: błąd pobierania/parsowania dla %s", date)
+        except (requests.RequestException, OSError, ValueError, KeyError) as e:
+            log.warning("flashscore.mobi: błąd pobierania/parsowania dla %s: %s", date, type(e).__name__)
             return []
 
     def _pobierz_html(self, date: str) -> str:
@@ -116,7 +117,7 @@ class FlashScoreSource:
             if not _czy_zakonczony(a_attrs):
                 continue
 
-            teams_raw = _WZORZEC_TAGOW.sub("", m.group(1))
+            teams_raw = _html.unescape(_WZORZEC_TAGOW.sub("", m.group(1)))
             wynik_raw = m.group(3).strip()
             if " - " not in teams_raw:
                 continue

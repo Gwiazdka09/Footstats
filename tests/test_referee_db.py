@@ -129,3 +129,39 @@ def test_referee_signal_neutralny():
 def test_referee_signal_nieznany():
     from footstats.scrapers.referee_db import referee_signal
     assert referee_signal("Nieznany XYZ") == "NIEZNANY"
+
+
+def test_upsert_bez_avg_goals_nie_kasuje_istniejacej_wartosci():
+    """ZawodTyper nie podaje goli — None nie może nadpisać wartości z innego źródła."""
+    from footstats.scrapers import referee_db as rdb
+    rdb.upsert_referee("Sedzia Bramkowy", {"country": "Poland", "avg_yellow": 3.0,
+                                           "avg_red": 0.1, "avg_goals": 3.4,
+                                           "home_win_pct": 0.5, "n_matches": 10})
+    rdb.upsert_referee("Sedzia Bramkowy", {"country": "Poland", "avg_yellow": 3.2,
+                                           "avg_red": 0.1, "avg_goals": None,
+                                           "home_win_pct": None, "n_matches": 12})
+    ref = rdb.get_referee("Sedzia Bramkowy")
+    assert ref["avg_goals"] == 3.4
+    assert ref["home_win_pct"] == 0.5
+    assert ref["avg_yellow"] == 3.2
+
+
+def test_zawodtyper_bez_playwrighta_nie_rzuca(monkeypatch):
+    from footstats.scrapers import zawodtyper_referees as zt
+    monkeypatch.setattr(zt, "sync_playwright", None)
+    assert zt.fetch_referees_zawodtyper() is None
+
+
+def test_zawodtyper_zamyka_przegladarke_po_timeoucie(monkeypatch):
+    from unittest.mock import MagicMock
+    from footstats.scrapers import zawodtyper_referees as zt
+    browser = MagicMock()
+    browser.new_page.return_value.goto.side_effect = zt.PlaywrightError("Timeout")
+    p = MagicMock()
+    p.chromium.launch.return_value = browser
+    cm = MagicMock()
+    cm.__enter__.return_value = p
+    monkeypatch.setattr(zt, "sync_playwright", lambda: cm)
+    zt.fetch_referees_zawodtyper()
+    browser.close.assert_called_once()
+
