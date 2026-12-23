@@ -422,6 +422,22 @@ def _znajdz_mecz(mecz_str: str, indeks: dict) -> dict | None:
     return najlepszy
 
 
+def _odswiez_indeks(indeks: dict, wyniki: list) -> None:
+    """Przepisuje do indeksu stan kandydatow PO korektach (kadry, sedzia, kontuzje).
+
+    Indeks powstaje w KROKU 1, a korekty tworza NOWE slowniki `pred` i `odds`
+    w kandydacie. Bez tego KROK 4 sprawdzal longshoty prawdopodobienstwem sprzed
+    korekt i odrzucal jako „brak kursu” mecze wycenione przez zrodlo zapasowe.
+    """
+    for w in wyniki:
+        wpis = indeks.get((_norm(w.get("gospodarz", "")), _norm(w.get("goscie", ""))))
+        if wpis is None:
+            continue
+        wpis["pred"] = w.get("pred") or {}
+        wpis["odds"] = w.get("odds") or {}
+        wpis["roznica_modeli"] = w.get("roznica_modeli")
+
+
 def _weryfikuj_noge(z: dict, indeks: dict, usuniete: list[str]) -> dict | None:
     """
     Weryfikuje pojedynczą nogę (top3 row lub zdarzenie kuponu):
@@ -463,6 +479,8 @@ def _weryfikuj_noge(z: dict, indeks: dict, usuniete: list[str]) -> dict | None:
     z["mecz"]      = f"{wpis['gospodarz']} vs {wpis['goscie']}"
     z["_verified"] = True
     z["_data"]     = wpis.get("data", "")
+    if wpis.get("roznica_modeli") is not None:
+        z["roznica_modeli"] = wpis["roznica_modeli"]
 
     # FAZA 17.2: twardy filtr longshotów (na finalnym kursie + pred Poissona)
     powod = _powod_odrzucenia_longshot(typ_raw, z.get("kurs"), wpis.get("pred") or {})
@@ -1208,6 +1226,9 @@ def main():
 
     _sep("KROK 3 — Groq AI")
     dane = _analizuj_groq(wyniki, cel_wygrana_a=args.cel_a, cel_wygrana_b=args.cel_b, stawka=args.stawka)
+
+    # Przed odswiezeniem LIVE — swieze kursy maja pierwszenstwo.
+    _odswiez_indeks(indeks, wyniki)
 
     if args.faza == "final":
         _sep("KROK 3b — Odświeżenie kursów LIVE (faza final)")

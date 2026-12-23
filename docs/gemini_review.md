@@ -2182,3 +2182,9 @@ Pliki nieprzeczytane: brak (w `data_fetcher.py` brak krytycznych błędów produ
 - Zysk: Eliminuje klasę cichych zapisów na cudze konto (`user_id=1`) i przypadkowych wysyłek na produkcyjny Telegram podczas lokalnych prób. Mierzalne testami: brak konta `Admin_JG` lub `is_admin=FALSE` przerywa zapis przed mutacją bazy.
 - Koszt/ryzyko: mały — proste zmiany sygnatur i warunku SQL bez migracji bazy.
 
+## Tor predykcji — poprawki po weryfikacji (2026-12-24)
+
+| ID | Opis | Status |
+|---|---|---|
+| G-tor-4 | Indeks KROKU 4 trzymał `pred`/`odds` sprzed korekt kadr, sędziego i kontuzji | POTWIERDZONE, NAPRAWIONE w `fix/indeks-po-korektach` |
+| W4 | `roznica_modeli`: „Poisson” z typowanego wyniku, skala 0–1 przy progu 20, pole nie trafiało na nogi | POTWIERDZONE, NAPRAWIONE w `fix/indeks-po-korektach` |

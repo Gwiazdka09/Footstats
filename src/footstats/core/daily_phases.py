@@ -96,6 +96,9 @@ def _apply_injury_corrections(wyniki: list) -> None:
             w["pw"], w["pr"], w["pp"] = round(pw * 100, 1), round(pr * 100, 1), round(pp * 100, 1)
             w["o25"], w["bt"] = round(o25 * 100, 1), round(bt * 100, 1)
             _synchronizuj_pred(w)
+            if w.get("pred"):
+                # Linie Over/Under != 2.5 licza sie z λ w `pred`, nie z pol plaskich.
+                w["pred"] = {**w["pred"], "lambda_g": lh_adj, "lambda_a": la_adj}
             log.debug(
                 "%s vs %s: kontuzje λ %.2f→%.2f / %.2f→%.2f",
                 w.get("gospodarz"), w.get("goscie"), lh, lh_adj, la, la_adj,
@@ -617,55 +620,37 @@ def _waliduj_kupon_groq(dane: dict, stawka: float, kupon_key: str = "kupon_a") -
 
 def _oblicz_roznica_modeli(wyniki: list) -> None:
     """
-    Oblicza roznica_modeli = max(|P_poisson − P_bzzoiro|) dla win/draw/loss.
+    roznica_modeli = max(|P_poisson − P_bzzoiro|) dla 1/X/2, w PUNKTACH PROCENTOWYCH.
 
-    Używa wynik_g/wynik_a z Bzzoiro ML jako przybliżonych lambd Poissona
-    (brak potrzeby ładowania bazy historycznej).
-    Ustawia pole 'roznica_modeli' in-place na każdym kandydacie.
+    Liczy z prawdziwych ramion (`arm_poisson`, `arm_rynek`) sprzed blendu. Do
+    24.12.2026 „Poisson” powstawał z najbardziej prawdopodobnego wyniku Bzzoiro,
+    a rezultat był ułamkiem 0–1 — próg 20 w `decision_score` nie mógł zadziałać.
+    Bez kompletu ramion pole nie powstaje: brak porównania to nie zero.
     """
     try:
-        from scipy.stats import poisson as _sps
-        from footstats.core.ensemble import ensemble_probs, get_roznica
+        from footstats.core.ensemble import get_roznica
     except ImportError as e:
         log.warning("Ensemble niedostepny (%s) — `roznica_modeli` zostaje PUSTE"
                     " na wszystkich kandydatach, selekcja traci ten sygnal", e)
         return
 
-    pominiete_bez_wyniku = 0
+    bez_ramion = 0
     for k in wyniki:
-        pw = k.get("pw", 0) / 100.0
-        pr = k.get("pr", 0) / 100.0
-        pp = k.get("pp", 0) / 100.0
-        if pw + pr + pp < 0.01:
-            continue  # brak danych ML Bzzoiro
-        if k.get("wynik_g") is None or k.get("wynik_a") is None:
-            pominiete_bez_wyniku += 1  # G-9: brak wyniku = brak sygnału
+        ramiona = [_ramie_1x2(k.get(nazwa)) for nazwa in ("arm_poisson", "arm_rynek")]
+        if None in ramiona:
+            bez_ramion += 1
             continue
+        k["roznica_modeli"] = round(get_roznica({}, *ramiona), 1)
+    if bez_ramion:
+        log.info("roznica_modeli: %d z %d kandydatow bez kompletu ramion",
+                 bez_ramion, len(wyniki))
 
-        p_bzzoiro = {"win": pw, "draw": pr, "loss": pp}
 
-        lh = max(float(k["wynik_g"]), 0.3)
-        la = max(float(k["wynik_a"]), 0.3)
-
-        p_win = p_draw = p_loss = 0.0
-        for i in range(8):
-            for j in range(8):
-                p = _sps.pmf(i, lh) * _sps.pmf(j, la)
-                if i > j:
-                    p_win  += p
-                elif i == j:
-                    p_draw += p
-                else:
-                    p_loss += p
-
-        p_poisson = {"win": p_win, "draw": p_draw, "loss": p_loss}
-        liga = k.get("liga") or None
-        p_ens = ensemble_probs(p_poisson, p_bzzoiro, liga=liga)
-        k["roznica_modeli"] = round(get_roznica(p_ens, p_poisson, p_bzzoiro), 3)
-
-    if pominiete_bez_wyniku:
-        log.info("roznica_modeli: pominieto %d meczow — brak wyniku Bzzoiro"
-                 " (brak wyniku, nie zmyslony 1-1)", pominiete_bez_wyniku)
+def _ramie_1x2(ramie: dict | None) -> dict | None:
+    """Ramię blendu {pw, pr, pp} -> {win, draw, loss}; None, gdy niepełne."""
+    if not ramie or any(ramie.get(k) is None for k in ("pw", "pr", "pp")):
+        return None
+    return {"win": ramie["pw"], "draw": ramie["pr"], "loss": ramie["pp"]}
 
 
 # ── Faza final: enrichment składów/sędziego ──────────────────────────────────
