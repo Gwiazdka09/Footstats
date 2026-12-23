@@ -8,12 +8,25 @@ from rich import box
 from footstats.utils.console import console
 from footstats.config import PEWNIACZEK_PROG, USE_DIXON_COLES, W_BAYESIAN
 from footstats.scrapers.bzzoiro import BzzoiroClient, _bzz_parse_prob
+from footstats.core.ensemble import prob_z_kursow, ramie_rynku_z_kursow
 from footstats.core.weekly_picks import _typy_pewne, _wynik_txt
 # Cel proxowania w testach (mock.patch). Kalibracja per-wynik wyłączona po Cel B
 # (patrz komentarz przy budowie pewnosci), import zostaje jako stabilny patch-target.
 from footstats.core.probability_calibrator import calibrate_confidence  # noqa: F401
 
 log = logging.getLogger(__name__)
+
+
+def _cien_dc_mle(g: str, a: str, df_mecze) -> dict | None:
+    """Ramie DC-MLE do dziennika. Awaria cienia nie moze ruszyc predykcji."""
+    if df_mecze is None:
+        return None
+    try:
+        from footstats.core.dc_mle import ramie_cienia
+        return ramie_cienia(g, a, df_mecze)
+    except (ImportError, KeyError, ValueError, TypeError, ArithmeticError) as e:
+        log.warning("Cien DC-MLE pominiety dla %s-%s (%s: %s)", g, a, type(e).__name__, e)
+        return None
 
 
 def raport_pokrycia_poissona(blended: int, razem: int, powody: dict) -> None:
@@ -265,7 +278,9 @@ def szybkie_pewniaczki_2dni(
         bt_ml, o25_ml = bt_raw, o25_raw
         bt  = round(bt_raw or 0.0, 1)
         o25 = round(o25_raw or 0.0, 1)
-        u25 = round(100.0 - o25, 1)
+        # Brak rynku goli to brak typu na OBIE strony. Samo dopelnienie dawalo
+        # Under 2.5 = 100% z braku danych.
+        u25 = round(100.0 - o25, 1) if o25_raw is not None else 0.0
 
         # ── 11.4+11.9: Poisson ensemble z fortress/h2h — blend z Bzzoiro ──
         # A2 (06-17): wagi per-liga z ensemble_probs (domyślnie 70/30 Poisson/Bzzoiro,
@@ -286,6 +301,9 @@ def szybkie_pewniaczki_2dni(
         _arm_pois = None
         _arm_rynek = None
         _w_rynek = None
+        # Odmarzowione kursy — zawsze do `model_log` (obserwacja), do blendu tylko za flaga.
+        _arm_kursy = prob_z_kursow(odds)
+        _arm_dcmle = _cien_dc_mle(g, a, df_mecze)
         if df_mecze is not None:
             try:
                 from footstats.core.poisson import predict_match
@@ -326,6 +344,10 @@ def szybkie_pewniaczki_2dni(
                     if ma_ml:
                         _p_bzz  = {"pw": pw, "pr": pr, "pp": pp, "bt": bt_ml, "o25": o25_ml}
                         _arm_rynek = dict(_p_bzz)
+                        if ramie_rynku_z_kursow() and _arm_kursy:
+                            # Tylko rynki, ktore kursy wyceniaja; reszta zostaje z ML.
+                            _p_bzz = {**_p_bzz, **{k: v for k, v in _arm_kursy.items()
+                                                   if v is not None}}
                         _w_rynek = effective_market_weight(liga)
                         _fin = ensemble_probs(_p_pois, _p_bzz, liga=liga)
                     else:
@@ -429,6 +451,10 @@ def szybkie_pewniaczki_2dni(
             "arm_poisson":      _arm_pois if poisson_blend else None,
             "arm_rynek":        _arm_rynek if poisson_blend else None,
             "ensemble_w_rynek": _w_rynek if poisson_blend else None,
+            # `arm_rynek` to ZAWSZE ML Bzzoiro; kursy maja wlasny klucz, zeby po
+            # przelaczeniu flagi kolumny `p_rynek_*` nie zmienily znaczenia.
+            "arm_kursy":        _arm_kursy,
+            "arm_dcmle":        _arm_dcmle,   # model w cieniu, tylko do `model_log`
             "wynik_g":    wg,
             "wynik_a":    wa,
             "odds":         odds,

@@ -1,4 +1,8 @@
+import logging
+import math
 import os
+
+logger = logging.getLogger(__name__)
 
 _DEFAULT_WEIGHTS = {"poisson": 0.70, "bzzoiro": 0.30}  # A/B 16.4: 70/30 minimalizuje log-loss (0.961 vs 1.027 przy 45/55)
 
@@ -50,6 +54,55 @@ def effective_market_weight(liga: str | None = None) -> float:
     wp = w.get("poisson", 0.45)
     wb = w.get("bzzoiro", 0.55)
     return wb / (wp + wb)
+
+
+def ramie_rynku_z_kursow() -> bool:
+    """Czy waga rynku ma isc na KURSY zamiast na ML Bzzoiro (env `ENSEMBLE_RAMIE_RYNKU`).
+
+    Domyslnie NIE. Waga 0.70 byla strojona walk-forwardem na odmarzowionych
+    kursach, a produkcja podstawia pod nia `pred_ml` Bzzoiro. Pomiar 24.12.2026
+    na `model_log`: mieszanka gorsza od samych kursow przedmeczowych (n=1127,
+    1X2 +0.0053 log-loss, z=2.06; Over 2.5 +0.0070, z=3.48). Wlaczenie dopiero po
+    pomiarze wg reguly z `docs/obserwacja_modelu.md`.
+    """
+    return os.getenv("ENSEMBLE_RAMIE_RYNKU", "bzzoiro").strip().lower() == "kursy"
+
+
+def _odmarzuj(kursy: list) -> list[float] | None:
+    """Kursy jednego rynku -> prawdopodobienstwa w % (proporcjonalnie), suma 100.
+
+    None, gdy ktorykolwiek kurs jest pusty, nieliczbowy albo <= 1 — niepelny
+    rynek nie daje sie odmarzowic, a zgadywanie brakujacej ceny to zmyslanie.
+    """
+    if any(k is None or k == "" for k in kursy):
+        return None
+    try:
+        liczby = [float(str(k).replace(",", ".")) for k in kursy]
+    except ValueError:
+        logger.warning("Kursy nie do odczytania %r — mecz bez ramienia kursow", kursy)
+        return None
+    if any(not math.isfinite(k) or k <= 1.0 for k in liczby):
+        return None
+    odwrotnosci = [1.0 / k for k in liczby]
+    suma = sum(odwrotnosci)
+    return [100.0 * o / suma for o in odwrotnosci]
+
+
+def prob_z_kursow(odds: dict | None) -> dict | None:
+    """Ramie rynku z kursow konsensusu: {pw, pr, pp, o25} w %, bez marzy.
+
+    None bez kompletu 1X2. `o25` = None, gdy brakuje ktorejs strony linii 2.5.
+    BTTS pomijamy: zrodlo podaje tylko cene "TAK", a z jednej strony marzy
+    odjac sie nie da.
+    """
+    if not isinstance(odds, dict):
+        return None
+    p1x2 = _odmarzuj([odds.get(k) for k in ("home", "draw", "away")])
+    if p1x2 is None:
+        return None
+    gole = _odmarzuj([odds.get(k) for k in ("over_2_5", "under_2_5")])
+    return {"pw": p1x2[0], "pr": p1x2[1], "pp": p1x2[2],
+            "o25": gole[0] if gole else None}
 
 
 def ensemble_probs(

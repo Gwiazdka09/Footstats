@@ -2182,3 +2182,14 @@ Pliki nieprzeczytane: brak (w `data_fetcher.py` brak krytycznych błędów produ
 - Zysk: Eliminuje klasę cichych zapisów na cudze konto (`user_id=1`) i przypadkowych wysyłek na produkcyjny Telegram podczas lokalnych prób. Mierzalne testami: brak konta `Admin_JG` lub `is_admin=FALSE` przerywa zapis przed mutacją bazy.
 - Koszt/ryzyko: mały — proste zmiany sygnatur i warunku SQL bez migracji bazy.
 
+## Tor predykcji — druga opinia (2026-12-24)
+
+| ID | Opis | Status |
+|---|---|---|
+| G-tor-1 | Brak `prob_over_25` dawał Under 2.5 = 100% (`quick_picks`) | NAPRAWIONE w `feat/ramie-kursow`; w danych nie wystąpiło (0/173 w terminarzu, 0 w `model_log`) |
+| G-tor-2 | `_bzz_parse_prob`: 0,7% czytane jako 70% | NAPRAWIONE w `feat/ramie-kursow`; w danych nie wystąpiło (0/173) |
+| G-tor-3 | `sily_ligowe` bez minimum na stronę i bez ściągania | OTWARTE — zmiana modelu, DC-MLE ma regularyzację |
+| G-tor-4 | Stare referencje `pred`/`odds` w `indeks` po korektach kadr/kontuzji | OTWARTE — do weryfikacji w kodzie |
+| G-tor-5a | Strefa czasowa w oknie 48h | ODRZUCONE — źródło oddaje UTC (173/173 z „Z”), Cloud Run liczy w UTC |
+| G-tor-5b | Próg zmęczenia 72h liczony na pełnych dniach | OTWARTE — dotyka ok. 0,1% meczów (25 z 29 507) |
+| G-tor-6 | BTTS sprzed korekty tau | DUPLIKAT — PR #158, po 01.01 |
