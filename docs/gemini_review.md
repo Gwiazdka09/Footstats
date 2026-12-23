@@ -1931,3 +1931,254 @@ Pliki nieprzeczytane: brak (cały przydzielony zakres przeczytany).
 - Zysk: Zero uruchomień Chromium przy trafieniu w cache lub przy blokadzie IP SofaScore (mierzalne czasem fallbacku kursów i liczbą wywołań `_sofa_session`) oraz mniejsza powierzchnia martwego kodu bez pułapek typu `success=True` na pustych wynikach.
 - Koszt/ryzyko: mały — zmiana klucza cache w `sofascore_odds.py` jest lokalna dla jednego pliku, a usunięcie nieużywanych modułów wymaga tylko wcześniejszej weryfikacji importów.
 
+
+## rdzen-1 (2026-12-19)
+
+Przejrzane pliki (11): `src/footstats/telegram_bot.py`, `src/footstats/scrapers/kursy.py`, `src/footstats/betbuilder.py`, `src/footstats/daily_agent_output.py`, `src/footstats/data_fetcher.py`, `src/footstats/scrapers/sources/flashscore_source.py`, `src/footstats/daily_agent_scheduler.py`, `src/footstats/weekly_report.py`, `src/footstats/utils/safe_http.py`, `src/footstats/daily_agent_decision.py`, `src/footstats/utils/admin_user.py`.
+Pliki nieprzeczytane: brak (w `data_fetcher.py` brak krytycznych błędów produkcyjnych — interaktywne CLI / ścieżka API-Football wyłączona na prod).
+
+### G-rdzen-1-1 · `telegram_bot._get_updates` serializuje `allowed_updates` bez JSON i cicho połyka HTTP 400 (martwy bot)
+- Status: NAPRAWIONE — PR #156 (`allowed_updates` jako JSON)
+- Miejsce: src/footstats/telegram_bot.py:46-56
+- Kod:
+  ```python
+  params: dict = {"timeout": POLL_TIMEOUT, "allowed_updates": ["message"]}
+  ...
+  data = r.json()
+  return data.get("result", []) if data.get("ok") else []
+  ```
+- Problem: `requests.get(..., params={"allowed_updates": ["message"]})` koduje listę w query stringu jako `allowed_updates=message` zamiast tablicy JSON `["message"]`. Telegram Bot API dla `getUpdates` wymaga zserializowanego JSON-a (`json.dumps(["message"])`) i odrzuca `allowed_updates=message` błędem HTTP 400 `{"ok": false, "description": "Bad Request: can't parse allowed_updates JSON object"}`. Ponieważ `:56` dla `ok=False` zwraca `[]` bez żadnego logu, `run_polling()` kręci się w nieskończoność ze `sleep(1)`, a bot na produkcji nigdy nie odbierze ani jednej wiadomości.
+- Pewność: wysoka
+
+### G-rdzen-1-2 · `telegram_bot._cmd_start`: rozjazd UTC (Cloud Run) vs czas lokalny unieważnia noncy + wyciek wyjątków bez autoryzacji
+- Status: CZĘŚCIOWO — PR #156 (ważność noncu liczona w UTC po obu stronach: `api/auth.py` i bot). Treść wyjątku w odpowiedzi `/start` → razem z G-rdzen-1-3
+- Miejsce: src/footstats/telegram_bot.py:171-187 (w powiązaniu z src/footstats/api/auth.py:813, src/footstats/db/migrations.py:322)
+- Kod:
+  ```python
+  now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+  with connect() as conn:
+      row = conn.execute(
+          "SELECT id, username FROM users"
+          " WHERE telegram_link_nonce = ? AND telegram_link_nonce_exp > ?",
+          (nonce, now),
+      ).fetchone()
+  ...
+  except (ImportError, RuntimeError, OSError) as e:
+      return f"Błąd: {e}"
+  ```
+- Problem: (1) `api/auth.py:813` (na Cloud Run w strefie UTC) zapisuje `telegram_link_nonce_exp = now_UTC + 15 min` do kolumny `TIMESTAMP` bez strefy, natomiast `telegram_bot.py` (daemon lokalny Windows wg `:250`, strefa CET/CEST = UTC+1/+2) porównuje ją z naiwnym `datetime.now()` — lokalny zegar jest 60–120 min przed UTC, więc warunek `telegram_link_nonce_exp > now` jest zawsze fałszywy i każdy świeży kod z panelu natychmiast odpada jako wygasły (zamiast `CURRENT_TIMESTAMP` lub UTC po obu stronach). (2) `_handle` (`:211-213`) woła `_cmd_start` przed gate'em `_allowed_chat()`, więc `:186-187` odsyła dowolnemu nieautoryzowanemu użytkownikowi Telegrama surową treść wyjątków `RuntimeError`/`OSError` (np. komunikaty z warstwy bazy/konfiguracji).
+- Pewność: wysoka
+
+### G-rdzen-1-3 · `telegram_bot`: niełapane `psycopg2.Error`/`TypeError` zabijają daemon, `_reply` gubi błędy HTML, a `/kupon` i `/void` ignorują `user_id`
+- Status: ODŁOŻONE — bot nie jest wdrożony (brak w jobach/Cloud Run), uruchamiany ręcznie; razem z P-rdzen-1-1
+- Miejsce: src/footstats/telegram_bot.py:67-72, 103-137, 260-265
+- Kod:
+  ```python
+  requests.post(
+      API_BASE.format(token=_token(), method="sendMessage"),
+      json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
+      timeout=10,
+  )
+  ...
+  conn.execute("UPDATE coupons SET status='VOID',"
+      " settled_at=COALESCE(settled_at, CURRENT_TIMESTAMP) WHERE id=%s", (cid,))
+  ```
+- Problem: (1) Żaden handler (`:97, :121, :136, :159, :186`) ani `run_polling` (`:264`: `except (RuntimeError, KeyError, ValueError)`) nie łapie `psycopg2.Error` ani `TypeError` — chwilowy błąd Supabase lub `total_odds=None`/`stake_pln=None` (kolumny nullable w `schema.py:41-42`) w `_cmd_kupon:115` (`:.2f`) zabija cały daemon. (2) `_reply` wysyła `parse_mode="HTML"` bez sprawdzania `r.ok` i bez `html.escape` dla nazw drużyn (`:111`), `username` (`:185`), `cmd` (`:245`) i `e` — jeden znak `<` lub błędne `&` daje HTTP 400 `can't parse entities` i ciche zniknięcie odpowiedzi. (3) `_cmd_kupon` (`:105-107`) nie filtruje po `user_id` ani `status='ACTIVE'` (pokazuje ostatni kupon dowolnego usera, w tym `DRAFT`/`LOST`), a `_cmd_void` nie sprawdza `user_id`, `rowcount` ani statusu — może nadpisać cudzy lub już rozliczony kupon `WON`/`LOST` i zwraca sukces nawet dla nieistniejącego ID, bez zwrotu stawki w bankrollu.
+- Pewność: wysoka
+
+### G-rdzen-1-4 · `betbuilder.fmt_bb_sugestie` ma odwrócony wzór na EV (`kurs_f / kurs_rynkowy - 1`)
+- Status: NAPRAWIONE — PR #156 (EV = p × kurs − 1). Dziś bez efektu: `fmt_bb_sugestie` nigdzie nie dostaje `kurs_rynkowy`
+- Miejsce: src/footstats/betbuilder.py:243-249
+- Kod:
+  ```python
+  kurs_f = round(1.0 / prob, 2)
+  ev_str = ""
+  if kurs_rynkowy and kurs_rynkowy > 1.0:
+      ev     = kurs_f / kurs_rynkowy - 1.0
+      ev_str = f" EV={ev * 100:+.0f}%"
+  ```
+- Problem: `kurs_f = 1 / prob` to kurs sprawiedliwy modelu, a `kurs_rynkowy` to kurs bukmachera. Wartość oczekiwana wynosi `EV = prob * kurs_rynkowy - 1 = kurs_rynkowy / kurs_f - 1`. Odwrócony ułamek zamienia znak EV: dla opłacalnego zakładu (`prob=0.50`, `kurs_f=2.00`, `kurs_rynkowy=2.50`, realnie `EV=+25%`) funkcja generuje `EV=-20%`, a dla silnie nieopłacalnego (`kurs_rynkowy=1.50`, realnie `EV=-25%`) generuje `EV=+33%`, odwracając sygnał w kontekście przekazywanym do LLM.
+- Pewność: wysoka
+
+### G-rdzen-1-5 · `betbuilder._para_sprzeczna` przepuszcza sprzeczne i redundantne pary O/U w formacie legacy
+- Status: ODŁOŻONE — sugestie BetBuildera to rynki zamrożone (reguła odmrożenia z 22.10)
+- Miejsce: src/footstats/betbuilder.py:66-74, 121-122 (oraz :51)
+- Kod:
+  ```python
+  _LEGACY_PARY: list[frozenset] = [
+      ...
+      frozenset({"over 2.5", "under 2.5"}),
+      frozenset({"over 1.5", "under 1.5"}),
+  ]
+  ...
+  if not ma or ma != mb:
+      return False
+  ```
+- Problem: Dla nazw w formacie legacy Poissona (bez prefiksu marketu `": "`, obsługiwanego wg `:6`) `ma == mb == ""`, więc warunek `if not ma` kończy sprawdzanie przed regułami O/U (`:132-153`). `_LEGACY_PARY` zawiera tylko dokładne pary `1.5` i `2.5`, przez co `generuj_kombinacje()` przepuszcza niemożliwe pary (`Over 3.5 + Under 3.5`, `Over 2.5 + Under 1.5`, `Over 0.5 + Under 0.5`) oraz redundantne (`Over 1.5 + Over 2.5`), mnożąc ich kursy. Dodatkowo `_OU_RE` (`:51`, `\d+\.?\d*`) przy polskim przecinku (`"powyżej 2,5"`) parsuje linię jako `2.0`.
+- Pewność: wysoka
+
+### G-rdzen-1-6 · `utils/admin_user.resolve_admin_user_id`: cichy fallback na `user_id=1` bez weryfikacji `is_admin = TRUE`
+- Status: POTWIERDZONE–ODŁOŻONE — fallback `user_id=1` realny; fail-closed zmienia zachowanie joba przy awarii bazy → P-rdzen-1-3 z decyzją
+- Miejsce: src/footstats/utils/admin_user.py:24-51
+- Kod:
+  ```python
+  row = conn.execute(
+      "SELECT id FROM users WHERE username = ? AND is_active = TRUE",
+      (username,),
+  ).fetchone()
+  ...
+  except (OSError, ValueError, RuntimeError, psycopg2.Error) as exc:
+      log.warning("resolve_admin_user_id: %s - fallback user_id=%s", exc, fallback)
+  return fallback
+  ```
+- Problem: (1) Zapytanie nie sprawdza `is_admin = TRUE`, więc błędnie ustawiona zmienna `OPERATOR_ADMIN_USERNAME` lub zdegradowane konto zwraca ID zwykłego użytkownika jako konto operatora. (2) Przy przejściowym błędzie DB (`psycopg2.Error`) albo braku aktywnego konta `Admin_JG` (domyślne z `:15`, inne niż `'admin'` seedowane w `migrations.py:246`) funkcja nie przerywa operacji, lecz cicho zwraca `fallback=1`. Wywołujący (`daily_io._zapisz_kupon_do_db`, `daily_agent.main`) zapisują kupony i wykonują `process_bet` na koncie `id=1`, rozszczepiając saldo i historię kuponów między dwoma kontami.
+- Pewność: wysoka
+
+### G-rdzen-1-7 · `utils/safe_http.BezpiecznyHTTP.get`: wyciek sekretów z `url`/`params` w logach błędów i niespójny kontrakt po wyczerpaniu retry
+- Status: ODŁOŻONE — `BezpiecznyHTTP` martwy (tylko re-eksport w `utils/logging.py`, zero wołających); kandydat do usunięcia
+- Miejsce: src/footstats/utils/safe_http.py:47-48, 90-112
+- Kod:
+  ```python
+  logger.debug("HTTP GET [proba %d/%d]: %s | params=%s",
+               prob + 1, retries + 1, url, params)
+  ...
+  except requests.exceptions.ConnectionError as e:
+      logger.error("Brak polaczenia z internetem (proba %d/%d): %s",
+                   prob + 1, retries + 1, e)
+      ...
+      raise BladPolaczenia(f"Brak polaczenia: {url}") from e
+  ```
+- Problem: (1) Wyjątki `requests` (`ConnectionError`, `RequestException` w `:91` i `:109-110`) zawierają w `str(e)` pełny URL wraz z query stringiem z `params` (np. `?api_key=...`, `?token=...` albo `/bot<TOKEN>/...`). Surowe logowanie `url`, `params` i `e` na poziomach `DEBUG`/`ERROR`/`CRITICAL` (oraz w treści `BladPolaczenia`) bez maskowania wycieka klucze API do Cloud Logging. (2) Po wyczerpaniu `retries` metoda zachowuje się niespójnie: dla `ConnectionError` rzuca `BladPolaczenia`, a dla `Timeout` (`:98-103`), `5xx` (`:79-84`) i `429` (`:58-65`) zwraca `None`, wbrew docstringowi (`:39-40`).
+- Pewność: wysoka
+
+### G-rdzen-1-8 · `daily_agent_output._powiadomienie_windows`: command injection w PowerShell 5.1 przez typograficzne cudzysłowy (`’`, `‘`)
+- Status: NAPRAWIONE — PR #156 (tekst toastu przez zmienne środowiskowe, nie wklejany do skryptu PowerShell)
+- Miejsce: src/footstats/daily_agent_output.py:133-149
+- Kod:
+  ```python
+  $n.BalloonTipTitle = '{tytul.replace("'", "''")}'
+  $n.BalloonTipText  = '{tekst.replace("'", "''")}'
+  ...
+  subprocess.Popen(
+      ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
+  ```
+- Problem: W Windows PowerShell 5.1 (`powershell.exe`) znaki Unicode `\u2018` (`‘`), `\u2019` (`’`), `\u201A` (`‚`) i `\u201B` (`‛`) są przez parser traktowane jako ograniczniki łańcucha identyczne z ASCII `'`. Escapowanie wyłącznie `'` sprawia, że dowolny tekst zawierający `’` (częsty w wyjściu LLM lub nazwach drużyn przekazywanych w `tekst`) zamyka literał łańcucha i pozwala wstrzyknąć polecenia PowerShell (albo wywraca skrypt z błędem składni). Dane powinny trafiać do skryptu przez `env=` (`$env:...`), bez interpolacji.
+- Pewność: wysoka
+
+### G-rdzen-1-9 · `daily_agent_output`: `TypeError` przy `kurs=None` wywraca przebieg po zapisie do DB + tworzenie katalogu na imporcie
+- Status: NAPRAWIONE — PR #156 (`(kurs or 0)` w 4 miejscach; `mkdir(parents=True)` przy zapisie zamiast przy imporcie)
+- Miejsce: src/footstats/daily_agent_output.py:25-26, 91, 105, 174, 213
+- Kod:
+  ```python
+  LOGS_DIR = Path(__file__).parent.parent.parent / "logs"
+  LOGS_DIR.mkdir(exist_ok=True)
+  ...
+  f"{z.get('typ','?')}  @{z.get('kurs', 0):.2f}"
+  ```
+- Problem: (1) W czterech miejscach (`:91`, `:105`, `:174`, `:213`) użyto `get('kurs', 0):.2f` bez `or 0`, mimo że sąsiednie pola (`:94`, `:102`) jawnie obsługują `None` (`or 0`). Gdy słownik nogi lub `top3` ma `"kurs": None`, formatowanie rzuca `TypeError: unsupported format string passed to NoneType.__format__`, wywracając `daily_agent` już po zapisie predykcji/kuponu do bazy, ale przed wysyłką Telegrama i podsumowaniem. (2) `LOGS_DIR.mkdir(exist_ok=True)` uruchamia się na imporcie (także w `--dry-run` i testach), bez `parents=True`, co na systemie plików read-only blokuje sam import modułu.
+- Pewność: wysoka
+
+### G-rdzen-1-10 · `weekly_report`: ignoruje `db_path` (łączy się z prod PG), psuje ROI otwartymi/VOID kuponami, miesza userów i cicho połyka błędy
+- Status: ODŁOŻONE — `weekly_report` nie ma wołających w `src/`
+- Miejsce: src/footstats/weekly_report.py:19-51, 76-86, 102
+- Kod:
+  ```python
+  def get_stats_7_dni(db_path: Path = None) -> dict:
+      ...
+      try:
+          with _connect() as conn:
+              rows = conn.execute(
+                  "SELECT status, stake_pln, payout_pln FROM coupons WHERE created_at >= ?",
+                  (cutoff,),
+              ).fetchall()
+      except (OSError, ValueError, RuntimeError):
+          return _empty
+  ```
+- Problem: (1) Parametr `db_path` w `get_stats_7_dni` i `run_weekly_report` nigdy nie jest używany — `_connect()` łączy się z produkcyjnym Postgresem (`DATABASE_URL`), a `run_weekly_report` domyślnie ma `send_telegram=True` (brak `dry_run`), więc wywołanie testowe z `db_path` czyta produkcję i wysyła raport na produkcyjny Telegram. (2) Zapytanie nie filtruje ani `status`, ani `user_id`: stawki otwartych kuponów (`DRAFT`, `ACTIVE`) i `VOID` wchodzą do `total_stake` z zerowym `payout_pln`, zaniżając `roi_pct`, a dane mieszają prywatne kupony wszystkich użytkowników i konta `System`. (3) `except (OSError, ValueError, RuntimeError)` zwraca wyzerowane statystyki bez żadnego logu (ukrywając awarię DB), jednocześnie nie łapiąc `psycopg2.Error`. Dodatkowo `:102` ma na sztywno `model="meta-llama/llama-4-scout-17b-16e-instruct"` zamiast `GROQ_MODEL` z `ai/client.py` (`openai/gpt-oss-120b`).
+- Pewność: wysoka
+
+### G-rdzen-1-11 · `daily_agent_scheduler`: błąd północy w `wait_and_run_final` + brak przerwania i kod wyjścia 0 po awarii `draft`
+- Status: ODŁOŻONE — harmonogram lokalny (`run_daily.bat` wyłączony, potok na Cloud Run Jobs)
+- Miejsce: src/footstats/daily_agent_scheduler.py:39-43, 73-84, 109, 133-137
+- Kod:
+  ```python
+  if result.returncode != 0:
+      print(f"[ERROR] Draft phase failed with code {result.returncode}")
+      return
+  ...
+  final_time = datetime.strptime(final_time_str, "%H:%M").time()
+  while True:
+      now = datetime.now().time()
+      if now >= final_time:
+          ...
+      time.sleep(300)
+  ```
+- Problem: (1) Porównanie samych `datetime.time` bez daty psuje się na przełomie doby: przy nocnym meczu (np. MLS/Liga MX z `next_final.txt = "00:30"`) uruchomienie o `08:15` spełnia `08:15 >= 00:30` i odpala `final` 16 godzin za wcześnie; z kolei przy `final_time = "23:57"` sen `time.sleep(300)` o `23:55` przenosi zegar na `00:00 < 23:57`, gubiąc okno i zawieszając scheduler na ~24h. (2) Awaria `run_draft_phase()` kończy funkcję przez `return` bez wyjątku i bez kodu błędu — w domyślnym trybie `draft-wait-final` (`:133-137`) skrypt i tak uruchamia `wait_and_run_final()` (może wykonać `final` ze starego `next_final.txt`), a cały proces kończy się kodem wyjścia `0`, maskując awarię przed harmonogramem.
+- Pewność: wysoka
+
+### G-rdzen-1-12 · `daily_agent_decision`: brak danych o sędzim domyślnie daje `referee_neutral=True` (+10 pkt gratis w `final`)
+- Status: ODŁOŻONE — `referee_neutral` to logika selekcji (decision score); zmiana wymaga pomiaru. Dziś sygnał sędziego i tak tylko za bramką AF
+- Miejsce: src/footstats/daily_agent_decision.py:39-44, 69-73 (por. src/footstats/core/decision_score.py:111-114)
+- Kod:
+  ```python
+  ctx = {
+      "lineup_ok":            z.get("lineup_ok"),
+      "referee_neutral":      z.get("referee_neutral", True),
+      "lineup_star_penalty":  z.get("lineup_star_penalty", 0),
+  }
+  ```
+- Problem: `core/decision_score.py:111-114` celowo przyznaje `0` punktów przy braku danych o sędzim (`context.get("referee_neutral", False)` → `"Sędzia: brak danych lub kartkowy (0)"`). Oba wrappery w `daily_agent_decision.py` (`:41`, `:71`) nadpisują domyślną wartość na `True`. Ponieważ na produkcji `APISPORTS_ENABLED=0` (a fallback FlashScore w `daily_phases.py:1164-1174` i nogi zwrócone z Groq nie wpisują `referee_neutral`), niemal każdy kandydat/noga bez informacji o sędzim dostaje w fazie `final` niezasłużone `+10` pkt, zawyżając `decision_score` ponad próg `PROG_FINAL = 60`.
+- Pewność: wysoka
+
+### G-rdzen-1-13 · `scrapers/sources/flashscore_source`: 6h TTL cache zamraża niekompletne wyniki dnia, brak `html.unescape`, błędy na `DEBUG`
+- Status: CZĘŚCIOWO — PR #156 (`html.unescape` nazw, błąd źródła na WARNING). Cache 6 h: na Cloud Run kontener jest świeży przy każdym jobie, więc problem tylko lokalnie
+- Miejsce: src/footstats/scrapers/sources/flashscore_source.py:38, 64-66, 82-86, 122-128
+- Kod:
+  ```python
+  CACHE_TTL_SEKUNDY = 6 * 3600  # 6h — wyniki dnia mogą jeszcze dochodzić (mecze trwające)
+  ...
+  except (requests.RequestException, OSError, ValueError, KeyError):
+      log.debug("flashscore.mobi: błąd pobierania/parsowania dla %s", date)
+      return []
+  ...
+  teams_raw = _WZORZEC_TAGOW.sub("", m.group(1))
+  ```
+- Problem: (1) Dla dzisiejszej daty (`offset == 0`) pobranie strony np. o 18:00 zapisuje HTML w cache na 6 godzin — gdy wieczorne rozliczenie (23:00) szuka wyników meczów z 20:45, trafia w stary plik sprzed 18:00 bez `class="fin"` i gubi zakończone mecze. (2) Brak `html.unescape(teams_raw)` zostawia w nazwach encje HTML (`&amp;`, `&#039;`), psując dopasowanie drużyn w `MatchData`. (3) Błędy HTTP (403/429/timeout) są połykane na poziomie `DEBUG` bez treści wyjątku, więc awaria źródła jest niewidoczna w produkcyjnych logach `INFO`.
+- Pewność: wysoka
+
+### G-rdzen-1-14 · `scrapers/kursy.py`: martwe `except` nie łapią błędów Playwrighta, `mkdir` bez `parents=True`, dopasowanie z `/results/` bez daty
+- Status: ODŁOŻONE — `scrapers/kursy.py` wołany tylko z interaktywnego `cli.py`
+- Miejsce: src/footstats/scrapers/kursy.py:38-46, 52, 115-181, 209-241
+- Kod:
+  ```python
+  CACHE_DIR.mkdir(exist_ok=True)
+  ...
+  except (json.JSONDecodeError, KeyError):
+      continue
+  except (json.JSONDecodeError, RuntimeError, OSError) as e:
+      logger.info(f"[Scraper] Błąd: {e}")
+  ```
+- Problem: (1) W pętli scrapowania DOM nie ma parsowania JSON ani słowników — błędy Playwrighta (`playwright.sync_api.Error`, `PWTimeout` z `page.goto()` lub `inner_text()`) dziedziczą bezpośrednio z `Exception` (nie z `RuntimeError`/`OSError`), więc pojedynczy uszkodzony wiersz lub timeout wywraca cały scraper. Ponadto `CACHE_DIR.mkdir(exist_ok=True)` bez `parents=True` rzuca `FileNotFoundError`, gdy katalog nadrzędny `cache/` jeszcze nie istnieje. (2) URL-e `LIGI_BETEXPLORER` wskazują na `/results/` (wszystkie wyniki sezonu), a `szukaj_kursy_meczu` i `najlepszy_kurs_z_cache` dopasowują wyłącznie `(gospodarz, goscie)` bez daty — przy drugim starciu tych samych drużyn w sezonie zwracają kursy innego meczu.
+- Pewność: wysoka
+
+### P-rdzen-1-1 · Przeniesienie komend bota Telegram na webhook w FastAPI ze wspólnym `telegram_notify._send`
+- Status: ODŁOŻONY — webhook wymaga publicznego endpointu i decyzji, czy bot ma wrócić
+- Miejsce: src/footstats/telegram_bot.py:46-75, 162-269
+- Pomysł: Zamiast utrzymywać osobny lokalny daemon Windows z pollingiem i zduplikowaną wysyłką HTTP, dodać w FastAPI endpoint webhooka `POST /api/telegram/webhook` (uwierzytelniany nagłówkiem `X-Telegram-Bot-Api-Secret-Token`) oraz zastąpić `_reply` wspólnym `utils/telegram_notify._send`.
+- Zysk: Usuwa jednocześnie martwy polling (`G-rdzen-1-1`), rozjazd stref czasowych UTC vs CET na noncach `/start` (`G-rdzen-1-2`) oraz brak escapowania HTML / retry plain-text / sprawdzania `r.ok` (`G-rdzen-1-3`). Mierzalne testem integracyjnym webhooka w pytest bez osobnego procesu daemona.
+- Koszt/ryzyko: średni — wymaga jednorazowego `setWebhook` i nowego routera w `api/`, bez zmian w schemacie bazy i GUI.
+
+### P-rdzen-1-2 · Sanityzacja sekretów, guard SSRF i spójny kontrakt błędów w `utils/safe_http.py`
+- Status: ODŁOŻONY — `safe_http` martwy; prościej usunąć niż utwardzać
+- Miejsce: src/footstats/utils/safe_http.py:21-115
+- Pomysł: Wprowadzić w `BezpiecznyHTTP.get()` maskowanie wartości parametrów query i tokenów w URL/wyjątkach przed każdym logiem (wzorem `opisz_blad_bez_tokena`), walidację schematu/hosta (`https://` + odrzucenie prywatnych zakresów i `169.254.169.254`), respektowanie nagłówka `Retry-After` (z górnym capem) przy 429 oraz jawny parametr `raise_on_error: bool = False`.
+- Zysk: Domyka wyciek kluczy API w Cloud Logging i ryzyko SSRF, a dzięki spójnemu kontraktowi pozwala stopniowo zastąpić powielone wywołania `requests.get` w scraperach jedną przetestowaną warstwą. Mierzalne testem jednostkowym weryfikującym brak sekretów z `params`/`url` w przechwyconych logach błędów.
+- Koszt/ryzyko: mały — zmiana lokalna (~40 linii) w jednym pliku, wstecznie kompatybilna.
+
+### P-rdzen-1-3 · Tryb `strict=True` (fail-closed) w `resolve_admin_user_id` dla ścieżek zapisu + jednolity `--dry-run` w narzędziach operacyjnych
+- Status: ODŁOŻONY — decyzja właściciela (fail-closed vs ciągłość joba przy awarii bazy)
+- Miejsce: src/footstats/utils/admin_user.py:24-51, src/footstats/weekly_report.py:76-120, src/footstats/daily_agent_scheduler.py:114-137
+- Pomysł: Dodać w `resolve_admin_user_id` wymóg `is_admin = TRUE` oraz tryb `strict=True` (rzucający wyjątek zamiast cichego `fallback=1`) dla wszystkich ścieżek zapisu (`daily_io`, `bankroll`), usunąć martwy parametr `db_path` z `weekly_report.py` (zamiast myląco łączyć się z prod PG) i dodać flagę `--dry-run` blokującą Telegram/zapisy w `weekly_report.py` i `daily_agent_scheduler.py`.
+- Zysk: Eliminuje klasę cichych zapisów na cudze konto (`user_id=1`) i przypadkowych wysyłek na produkcyjny Telegram podczas lokalnych prób. Mierzalne testami: brak konta `Admin_JG` lub `is_admin=FALSE` przerywa zapis przed mutacją bazy.
+- Koszt/ryzyko: mały — proste zmiany sygnatur i warunku SQL bez migracji bazy.
+

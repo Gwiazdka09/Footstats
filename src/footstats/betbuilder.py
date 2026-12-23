@@ -244,7 +244,8 @@ def fmt_bb_sugestie(
             kurs_f = round(1.0 / prob, 2)
             ev_str = ""
             if kurs_rynkowy and kurs_rynkowy > 1.0:
-                ev     = kurs_f / kurs_rynkowy - 1.0
+                # EV = p × kurs_rynkowy − 1 (wcześniej odwrotnie: kurs_f / kurs_rynkowy − 1)
+                ev     = prob * kurs_rynkowy - 1.0
                 ev_str = f" EV={ev * 100:+.0f}%"
             wyniki.append(f"{nazwa} @{kurs_f}{ev_str} (p={int(prob * 100)}%)")
         else:
