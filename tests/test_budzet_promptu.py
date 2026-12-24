@@ -25,6 +25,13 @@ from tenacity import RetryError
 from footstats.ai import client
 
 
+def _tekst(znakow: int) -> str:
+    """Długi prompt ze zwykłych słów. Jedna litera powtórzona 40 tys. razy to
+    dla tokenizera przypadek kwadratowy (sekundy) i nie występuje w promptach."""
+    zdanie = "Mecz {i}: gospodarze strzelają {i} goli, forma WRWPW, kurs 1.85. "
+    return "".join(zdanie.format(i=i) for i in range(znakow // 50))[:znakow]
+
+
 class TestBudzetTokenow:
     def test_limit_zgadza_sie_z_modelem(self):
         """Domyślny model ma 6000 TPM — limit nie może być wzięty z sufitu."""
@@ -43,7 +50,7 @@ class TestBudzetTokenow:
         assert client.dopasuj_do_budzetu(prompt, budzet_tokenow=1000) == prompt
 
     def test_dlugi_prompt_jest_przycinany_do_budzetu(self):
-        prompt = "X" * 40_000
+        prompt = _tekst(40_000)
 
         wynik = client.dopasuj_do_budzetu(prompt, budzet_tokenow=1000)
 
@@ -62,7 +69,7 @@ class TestBudzetTokenow:
 
     def test_przyciecie_jest_oznaczone(self):
         """Model musi wiedzieć, że czegoś nie dostał — inaczej zmyśli brakujące."""
-        wynik = client.dopasuj_do_budzetu("X" * 40_000, budzet_tokenow=500)
+        wynik = client.dopasuj_do_budzetu(_tekst(40_000), budzet_tokenow=500)
         assert "…" in wynik or "[" in wynik
 
 
@@ -118,7 +125,7 @@ class TestAwariaNieZabijaPrzebiegu:
         monkeypatch.setenv("GROQ_API_KEY", "klucz")
         monkeypatch.setattr(client, "_groq_call_impl", _pierwsze_za_duze)
 
-        wynik = client._groq("X" * 30_000, max_tokens=1500)
+        wynik = client._groq(_tekst(30_000), max_tokens=1500)
 
         assert wynik == "odpowiedz"
         assert len(dlugosci) == 2, "nie ponowiono zapytania"
@@ -138,7 +145,7 @@ class TestAwariaNieZabijaPrzebiegu:
         monkeypatch.setenv("GROQ_API_KEY", "klucz")
         monkeypatch.setattr(client, "_groq_call_impl", _zawsze_za_duze)
 
-        assert client._groq("X" * 30_000) is None
+        assert client._groq(_tekst(30_000)) is None
         assert len(proby) == 2, f"powinny byc dokladnie 2 proby, bylo {len(proby)}"
 
 
@@ -155,7 +162,7 @@ class TestIntegracja:
         monkeypatch.setattr(client, "AI_PREFER_LOCAL", False)
         monkeypatch.setattr(client, "GROQ_MODEL", "llama-3.1-8b-instant")
 
-        client.zapytaj_ai("Z" * 60_000, max_tokens=1500)
+        client.zapytaj_ai(_tekst(60_000), max_tokens=1500)
 
         assert wyslane, "nie doszlo do zapytania"
         assert client.szacuj_tokeny(wyslane[0]) + 1500 <= 6000, "wyslano ponad limit modelu"

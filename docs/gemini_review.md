@@ -2395,7 +2395,7 @@ Pliki nieprzeczytane: brak.
 - Koszt/ryzyko: mały — zmiana ograniczona do lokalnego `dashboard.py`, bez zmian w schemacie bazy.
 
 ### P-cli-3 · Usunięcie lokalnej `TYP_MAP` w `_analiza_kuponu` na rzecz wspólnego parsera rynków z `ai/analyzer_helpers.prob_modelu`
-- Status: ODŁOŻONY — sensowne, osobny PR z testem parametrycznym typów
+- Status: PRZYJĘTY — PR #180 (przy okazji: brak rynku u Bzzoiro nie jest już pokazywany jako 0%)
 - Miejsce: src/footstats/cli_commands.py:293-310
 - Pomysł: Zastąpić ręcznie utrzymywany słownik `TYP_MAP` i `typ.replace(".", "")` wywołaniem istniejącej funkcji `prob_modelu(typ, pred)` z `src/footstats/ai/analyzer_helpers.py:55` (przekazując słownik z `p_wygrana`, `p_remis`, `p_przegrana`, `btts`, `over25`, `under25`), która już obsługuje `1/X/2`, `1X/X2/12`, `BTTS`, `BTTS NIE`, `Over 2.5`/`Over2.5`/`Under 2.5`.
 - Zysk: Likwiduje kolejną rozjechaną kopię mapowania nazw rynków (źródło `G-cli-4`) i dodaje spójną obsługę wariantów zapisu (`Over 2.5`, `over2,5`, `BTTS NIE`); mierzalne testem parametrycznym wszystkich typów wypisywanych w pomocy `_analiza_kuponu`.
