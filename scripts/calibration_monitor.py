@@ -30,6 +30,23 @@ def _pct(hits, total) -> str:
     return f"{(hits / total * 100):.1f}%" if total else "—"
 
 
+def _pasma_co_5() -> list[tuple[int, int, int, float]]:
+    """Pasma co 5 pp dla werdyktu o progu 65.
+
+    Tabela wyżej ma pasma co 10 pp, więc typy 65-69% siedzą w paśmie „60" i filtr
+    `band >= 65` je gubił. 24.12.2026 dawało to fałszywe „FLIP TERAZ": 60,3% (n=63)
+    zamiast 54,6% (n=130) przy 55,4% ogółu.
+    """
+    with connect() as c:
+        rows = c.execute(
+            "SELECT (CAST(ai_confidence AS INTEGER)/5)*5 AS band, COUNT(*) AS n, "
+            "SUM(CASE WHEN tip_correct=1 THEN 1 ELSE 0 END) AS won "
+            "FROM predictions WHERE tip_correct IS NOT NULL AND ai_confidence > 0 "
+            "GROUP BY 1 ORDER BY 1"
+        ).fetchall()
+    return [(r["band"], r["n"], r["won"] or 0, (r["won"] or 0) / r["n"] * 100) for r in rows]
+
+
 def raport_kalibracji() -> None:
     """Trafność per pasmo pewności + werdykt monotoniczności."""
     _sep("KALIBRACJA — trafność per pasmo pewności")
@@ -64,7 +81,7 @@ def raport_kalibracji() -> None:
 
     # FLIP SELECTION_MIN_CONF (lever #1): czy pasmo high-conf bije ogół?
     from footstats.core.flip_advisor import werdykt_selekcja
-    w = werdykt_selekcja(pasma)
+    w = werdykt_selekcja(_pasma_co_5())
     print("\n  FLIP SELECTION_MIN_CONF (lever #1):")
     if w["status"] == "gotowe":
         znak = "✅ FLIP TERAZ" if w["flip"] else "⏸️  jeszcze nie warto"
@@ -133,7 +150,7 @@ def raport_system_paper() -> None:
             return
         rows = c.execute(
             "SELECT status, total_odds, stake_pln FROM coupons "
-            "WHERE user_id = ? AND status IN ('WON','LOST')",
+            "WHERE user_id = ? AND kupon_type = 'SINGLE' AND status IN ('WON','LOST')",
             (uid["id"],),
         ).fetchall()
 
@@ -175,7 +192,7 @@ def raport_system_vs_groq() -> None:
         if uid:
             r = c.execute(
                 "SELECT COUNT(*) n, SUM(CASE WHEN status='WON' THEN 1 ELSE 0 END) won "
-                "FROM coupons WHERE user_id = ? AND status IN ('WON','LOST')",
+                "FROM coupons WHERE user_id = ? AND kupon_type = 'SINGLE' AND status IN ('WON','LOST')",
                 (uid["id"],),
             ).fetchone()
             sys_n, sys_won = r["n"] or 0, r["won"] or 0
