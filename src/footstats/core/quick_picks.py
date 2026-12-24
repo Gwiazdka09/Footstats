@@ -107,7 +107,9 @@ def szybkie_pewniaczki_2dni(
     if df_mecze is None:
         try:
             from footstats.data.historical_loader import load_cached
-            df_mecze = load_cached()
+            # Dolewka tylko na żywo: w testach i pomiarach historia ma być stała.
+            swieze = os.getenv("DATASET_DOLEWKA", "1").strip() not in ("0", "false", "False")
+            df_mecze = load_cached(swieze=True) if swieze else load_cached()
             # BUGFIX (06-26): load_cached zwraca schemat angielski (home/away/hg/ag/date),
             # który NIE przechodził waliduj_df_wyniki (oczekuje gospodarz/goscie/gole_g/gole_a/data)
             # → Poisson był CICHO pomijany, fallback na Bzzoiro-ML (nasz model nie działał live!).

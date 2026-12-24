@@ -42,6 +42,8 @@ atexit.register(shutil.rmtree, _KORZEN_CACHE, ignore_errors=True)
 # wartości podanych świadomie w środowisku.
 os.environ.setdefault("JWT_SECRET", "testsecret1234567890abcdef12345678")
 os.environ.setdefault("FOOTSTATS_USER", "admin")
+# Dolewka swiezych wynikow idzie po sieci — w testach zawsze wylaczona.
+os.environ["DATASET_DOLEWKA"] = "0"
 os.environ.setdefault("ALLOWED_ORIGINS", "http://localhost:5173")
 if "FOOTSTATS_PASSWORD_HASH" not in os.environ:
     import bcrypt as _bcrypt

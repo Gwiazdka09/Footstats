@@ -311,3 +311,19 @@ marży trafiają do `model_log.p_kursy_*`.
 - Porównanie sparowane: 0,30·Poisson + 0,70·kursy kontra 0,30·Poisson + 0,70·Bzzoiro.
 - Akceptacja: log-loss 1X2 lepszy o ≥0,003 i z≥2,0 ORAZ Over 2.5 nie gorszy (z>−1,5).
 - Jedna zmiana naraz: zemsta, kursy i DC-MLE wchodzą osobno, co 1–2 tygodnie.
+
+## Świeżość wyników (pomiar 2026-12-24)
+
+Reguła zapisana przed pomiarem: dociąganie wyników warte wdrożenia, gdy 45 dni opóźnienia
+historii pogarsza LL 1X2 o co najmniej 0,001 przy z ≥ 2 w obu okresach osobno.
+
+| Model | Opóźnienie | 2024/25 | 07.2025–12.2026 |
+|---|---|---|---|
+| classic 1X2 | 14 dni | +0,0014 (z=2,84) | +0,0019 (z=4,60) |
+| classic 1X2 | 45 dni | +0,0049 (z=5,49) | +0,0050 (z=6,79) |
+| DC-MLE 1X2 | 14 dni | +0,0003 (z=0,45) | +0,0027 (z=4,92) |
+| DC-MLE 1X2 | 45 dni | +0,0041 (z=4,64) | +0,0068 (z=8,11) |
+
+39 lig, 12 405 i 17 729 meczów. Reguła spełniona, więc `quick_picks` dolewa na żywo mecze
+rozegrane po zbudowaniu obrazu (`dolej_swieze`, wyłącznik `DATASET_DOLEWKA=0`). Pomiary
+i backtesty dalej czytają sam plik. Zysk dotyczy ramienia Poissona sprzed mieszania z rynkiem.
