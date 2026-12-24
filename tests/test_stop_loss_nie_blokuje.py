@@ -138,6 +138,9 @@ class _K:
     def fetchone(self):
         return self._row
 
+    def fetchall(self):
+        return []
+
 
 class _Conn:
     def __init__(self, n24):

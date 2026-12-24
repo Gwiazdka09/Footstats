@@ -55,6 +55,15 @@ MIN_NOG_CLV = 20
 # zimowe i letnie, więc przerwa jednych nie zatrzymuje daty.
 MAX_WIEK_DATASETU_DNI = 21
 
+# Kluby nierozpoznane: mamy historię ligi, a klub nie dostaje Poissona. Tak wygląda
+# inna pisownia nazwy w Bzzoiro i w historii. Do 24.12.2026 omijało to 21% ocen, a
+# pokrycie ogólne (alarm wyżej) było w normie. Symulacja po naprawie, sześć okien od
+# października: najwyżej 5 klubów (beniaminkowie i baraże nie mają historii).
+MIN_NIEROZPOZNANYCH_KLUBOW = 6
+# Oceny sprzed wdrożenia #178 mówią o usterce już naprawionej i dawałyby fałszywy
+# alarm do dwóch tygodni. Po 08.01.2027 granica nic nie zmienia i można ją usunąć.
+KLUBY_LICZONE_OD = "2026-12-25"
+
 
 def _liczba(wiersz, klucz: str) -> int:
     """Wartość z wiersza jako int; brak klucza albo NULL = 0.
@@ -101,6 +110,35 @@ def sprawdz_wiek_datasetu() -> tuple[list[str], int | None]:
             " — scal PR z odświeżeniem danych i przebuduj obraz"
         ], wiek
     return [], wiek
+
+
+def nierozpoznane_kluby(conn) -> list[str]:
+    """Kluby z lig obecnych w datasecie, których dwie ostatnie oceny ominęły Poissona.
+
+    Dwie OSTATNIE, nie całe 14 dni: stara dobra ocena maskowałaby świeżą regresję.
+    Ligi z listy, nie z odsetka Poissona: przy wielu nierozpoznanych klubach naraz
+    odsetek spada i cała liga wypadałaby z kontroli (Grecja: 6%).
+    Naprawa: alias w `core/poisson._ALIASY_HISTORII`.
+    """
+    from footstats.config import LIGI_DATASET_ALIASY
+
+    ligi = sorted({alias for aliasy in LIGI_DATASET_ALIASY.values() for alias in aliasy})
+    wiersze = conn.execute(
+        "WITH oceny AS ("
+        "  SELECT id, league, team_home, team_away, created_at,"
+        "   CASE WHEN model_source = 'poisson-dc' THEN 1 ELSE 0 END AS pois"
+        "  FROM model_log WHERE created_at > NOW() - INTERVAL '14 days'"
+        "   AND created_at >= ? AND league = ANY(?)),"
+        " kluby AS (SELECT id, league, team_home AS klub, created_at, pois FROM oceny"
+        "  UNION ALL SELECT id, league, team_away AS klub, created_at, pois FROM oceny),"
+        " ostatnie AS (SELECT league, klub, pois, ROW_NUMBER() OVER ("
+        "   PARTITION BY league, klub ORDER BY created_at DESC, id DESC) AS nr FROM kluby)"
+        " SELECT klub, league FROM ostatnie WHERE nr <= 2"
+        " GROUP BY klub, league HAVING COUNT(*) = 2 AND SUM(pois) = 0"
+        " ORDER BY league, klub",
+        (KLUBY_LICZONE_OD, ligi),
+    ).fetchall()
+    return [f"{w['klub']} ({w['league']})" for w in wiersze]
 
 
 def sprawdz_jakosc(conn) -> tuple[list[str], dict]:
@@ -181,10 +219,18 @@ def sprawdz_jakosc(conn) -> tuple[list[str], dict]:
             " zamknięcia — sprawdź football-data.co.uk i krok `clv_zalegle`"
         )
 
+    nierozpoznane = nierozpoznane_kluby(conn)
+    if len(nierozpoznane) >= MIN_NIEROZPOZNANYCH_KLUBOW:
+        powody.append(
+            f"Poisson nie rozpoznaje {len(nierozpoznane)} klubów z lig, które zna"
+            f" (inna pisownia nazwy?): {', '.join(nierozpoznane[:8])}"
+        )
+
     metryki = {
         "oceny_24h": n24,
         "pokrycie_poissona": round(pokrycie, 3) if pokrycie is not None else None,
         "poisson_z_lambda": pois_lambda,
+        "nierozpoznane_kluby": nierozpoznane,
         "cien_dcmle": z_dcmle,
         "cien_kursy": z_kursy,
         "oceny_72h": n72,

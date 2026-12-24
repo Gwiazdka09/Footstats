@@ -31,15 +31,19 @@ class _Kursor:
     def fetchone(self):
         return self._row
 
+    def fetchall(self):
+        return self._row
+
 
 class _Conn:
     """Atrapa: odpowiedz wybierana po fragmencie SQL."""
 
-    def __init__(self, oceny_24h=None, oceny_72h=None, clv=None):
+    def __init__(self, oceny_24h=None, oceny_72h=None, clv=None, kluby=()):
         self.oceny_24h = oceny_24h or {"n": 40, "pois": 16, "pois_lambda": 16}
         self.oceny_72h = {"pois": 16, "z_dcmle": 16, "z_kursy": 30,
                           **(oceny_72h or {"n": 120, "tn": 9})}
         self.clv = clv or {"mapowalne": 30, "z_clv": 6}
+        self.kluby = [{"klub": k, "league": "Premier League"} for k in kluby]
         self.zapytania: list[tuple[str, tuple]] = []
 
     def execute(self, sql, params=()):
@@ -47,6 +51,8 @@ class _Conn:
         self.zapytania.append((plaski, params))
         if "coupons" in plaski:
             return _Kursor(self.clv)
+        if "14 days" in plaski:
+            return _Kursor(self.kluby)
         if "72 hours" in plaski:
             return _Kursor(self.oceny_72h)
         return _Kursor(self.oceny_24h)
@@ -70,6 +76,32 @@ def test_mala_proba_nie_alarmuje():
     """Przerwa reprezentacyjna: 8 ocen, 0 z Poissona — to nie awaria."""
     powody, _ = aj.sprawdz_jakosc(_Conn(oceny_24h={"n": 8, "pois": 0, "pois_lambda": 0}))
     assert not any("Poisson" in p for p in powody)
+
+
+# ── kluby nierozpoznane w historii ──────────────────────────────────────────
+
+def test_wiele_nierozpoznanych_klubow_alarmuje_z_nazwami():
+    kluby = ["Brighton & Hove Albion", "Oxford United", "Peterborough United",
+             "Plymouth Argyle", "Queens Park Rangers", "SSC Napoli"]
+    powody, metryki = aj.sprawdz_jakosc(_Conn(kluby=kluby))
+    assert any("nie rozpoznaje 6 klubów" in p and "SSC Napoli" in p for p in powody), powody
+    assert len(metryki["nierozpoznane_kluby"]) == 6
+
+
+def test_pojedyncze_nierozpoznane_kluby_sa_tylko_w_metryce():
+    """Baraże i drugie drużyny nie mają historii i mieć nie będą."""
+    powody, metryki = aj.sprawdz_jakosc(_Conn(kluby=["Celta Fortuna", "Odds BK"]))
+    assert powody == []
+    assert metryki["nierozpoznane_kluby"][0] == "Celta Fortuna (Premier League)"
+
+
+def test_kontrola_klubow_pyta_tylko_o_ligi_z_datasetu():
+    """Puchary i ligi bez historii nigdy nie dostaną Poissona, więc wyłyby stale."""
+    conn = _Conn()
+    aj.sprawdz_jakosc(conn)
+    ligi = next(p for s, p in conn.zapytania if "14 days" in s)[-1]
+    assert "Stoiximan Super League" in ligi and "Premier League" in ligi
+    assert not {"Botola Pro", "Copa del Rey", "", "?"} & set(ligi)
 
 
 # ── λ w dzienniku ───────────────────────────────────────────────────────────
@@ -147,7 +179,7 @@ def test_brak_kolumn_w_wierszu_nie_wybucha():
     """Wiersz bez oczekiwanych kluczy (np. atrapa innego testu) = zero, nie KeyError."""
     class _Pusta(_Conn):
         def execute(self, sql, params=()):
-            return _Kursor({"cos_innego": 1})
+            return _Kursor([] if "14 days" in sql else {"cos_innego": 1})
 
     powody, metryki = aj.sprawdz_jakosc(_Pusta())
     # Zero ocen to od 05.11 osobny alarm — ale TYLKO on, reszta milczy.
