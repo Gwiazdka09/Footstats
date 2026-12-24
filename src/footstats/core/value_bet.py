@@ -46,7 +46,8 @@ def _prawdopodobienstwo_rynku(kandydat: dict, pole: str | None) -> float | None:
     """Szansa modelu na dany rynek, jako ułamek. `None` gdy kandydat jej nie niesie."""
     if pole is None:
         over = kandydat.get("o25")
-        return None if over is None else (100.0 - float(over)) / 100.0
+        # 0 to u kandydata brak danych (jak w `system_paper`), nie pewny Under.
+        return None if not over else (100.0 - float(over)) / 100.0
     wartosc = kandydat.get(pole)
     return None if wartosc is None else float(wartosc) / 100.0
 

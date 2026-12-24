@@ -2183,6 +2183,19 @@ Pliki nieprzeczytane: brak (w `data_fetcher.py` brak krytycznych błędów produ
 - Koszt/ryzyko: mały — proste zmiany sygnatur i warunku SQL bez migracji bazy.
 
 
+## Tor predykcji — druga opinia (2026-12-24)
+
+| ID | Opis | Status |
+|---|---|---|
+| G-tor-1 | Brak `prob_over_25` dawał Under 2.5 = 100% (`quick_picks`) | NAPRAWIONE w `feat/ramie-kursow`; w danych nie wystąpiło (0/173 w terminarzu, 0 w `model_log`) |
+| G-tor-2 | `_bzz_parse_prob`: 0,7% czytane jako 70% | NAPRAWIONE w `feat/ramie-kursow`; w danych nie wystąpiło (0/173) |
+| G-tor-3 | `sily_ligowe` bez minimum na stronę i bez ściągania | OTWARTE — zmiana modelu, DC-MLE ma regularyzację |
+| G-tor-4 | Stare referencje `pred`/`odds` w `indeks` po korektach kadr/kontuzji | OTWARTE — do weryfikacji w kodzie |
+| G-tor-5a | Strefa czasowa w oknie 48h | ODRZUCONE — źródło oddaje UTC (173/173 z „Z”), Cloud Run liczy w UTC |
+| G-tor-5b | Próg zmęczenia 72h liczony na pełnych dniach | OTWARTE — dotyka ok. 0,1% meczów (25 z 29 507) |
+| G-tor-6 | BTTS sprzed korekty tau | DUPLIKAT — PR #158, po 01.01 |
+
+
 ## cli (2026-12-21)
 
 Przejrzane pliki (4): `src/footstats/cli.py` (813 linii), `src/footstats/dashboard.py` (610 linii), `src/footstats/cli_commands.py` (359 linii), `src/footstats/operator_agent.py` (97 linii).
@@ -2379,4 +2392,5 @@ Pliki nieprzeczytane: brak.
 - Pomysł: Zastąpić ręcznie utrzymywany słownik `TYP_MAP` i `typ.replace(".", "")` wywołaniem istniejącej funkcji `prob_modelu(typ, pred)` z `src/footstats/ai/analyzer_helpers.py:55` (przekazując słownik z `p_wygrana`, `p_remis`, `p_przegrana`, `btts`, `over25`, `under25`), która już obsługuje `1/X/2`, `1X/X2/12`, `BTTS`, `BTTS NIE`, `Over 2.5`/`Over2.5`/`Under 2.5`.
 - Zysk: Likwiduje kolejną rozjechaną kopię mapowania nazw rynków (źródło `G-cli-4`) i dodaje spójną obsługę wariantów zapisu (`Over 2.5`, `over2,5`, `BTTS NIE`); mierzalne testem parametrycznym wszystkich typów wypisywanych w pomocy `_analiza_kuponu`.
 - Koszt/ryzyko: mały — podmiana ~15 linii w jednej funkcji lokalnego CLI, bez wpływu na produkcję.
+
 

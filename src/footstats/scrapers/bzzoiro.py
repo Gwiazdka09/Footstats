@@ -343,6 +343,17 @@ def _pred_ml_z_v2(markets: dict) -> dict | None:
     }
 
 
+def _liczba(v: object) -> float | None:
+    """Liczba bez zgadywania skali; None, gdy pusta albo nieliczbowa."""
+    if v is None:
+        return None
+    try:
+        return float(str(v).strip().rstrip("%"))
+    except ValueError:
+        logger.warning("Bzzoiro: prawdopodobienstwo %r nie jest liczba", v)
+        return None
+
+
 def _bzz_parse_prob(pred_ml: dict) -> tuple:
     """
     Uniwersalny parser Bzzoiro – WSZYSTKIE znane formaty API sports.bzzoiro.com.
@@ -420,6 +431,14 @@ def _bzz_parse_prob(pred_ml: dict) -> tuple:
         pw = p0(pred_ml.get("prob_home_win"))
         pr = p0(pred_ml.get("prob_draw"))
         pp = p0(pred_ml.get("prob_away_win"))
+        surowe = [_liczba(pred_ml.get(k)) for k in
+                  ("prob_home_win", "prob_draw", "prob_away_win")]
+        if None not in surowe and sum(surowe) > 5:
+            # Suma mowi, ze to procenty — wtedy 0.7 znaczy 0.7%, nie 70%.
+            # `p` zgaduje skale dla kazdej liczby osobno i robilo z outsidera 41%.
+            return norm(*surowe,
+                        _liczba(pred_ml.get("prob_btts_yes")),
+                        _liczba(pred_ml.get("prob_over_25")))
         if pw + pr + pp > 5:
             return norm(pw, pr, pp,
                         p(pred_ml.get("prob_btts_yes")),
