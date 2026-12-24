@@ -6,6 +6,8 @@ import logging
 
 from rich.console import Console
 
+from footstats.utils.admin_user import BrakKontaAdmina
+
 logger = logging.getLogger(__name__)
 console = Console()
 
@@ -116,8 +118,9 @@ def _zapisz_kupon_do_db(
             process_bet(stake, f"Kupon A ID={cid} ({phase})", user_id=admin_uid)
 
         return cid
-    except (ValueError, KeyError, TypeError, OSError, RuntimeError) as e:
+    except (ValueError, KeyError, TypeError, OSError, BrakKontaAdmina) as e:
         import traceback
+        logger.error("Kupon [%s] nie zostal zapisany: %s", phase, e)
         console.print(f"[red]BŁĄD _zapisz_kupon_do_db [{phase}]: {e}[/red]")
         console.print(f"[dim]{traceback.format_exc()}[/dim]")
         return None

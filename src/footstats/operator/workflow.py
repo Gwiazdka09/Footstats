@@ -33,6 +33,7 @@ LOG_FILE = PROJECT_ROOT / "data" / "logs" / "operator_agent.log"
 
 class OperatorWorkflow:
     dry_run: bool = False  # domyslna wartosc takze dla obiektow z __new__
+    _user_id: int | None = None
 
     @property
     def user_id(self) -> int:
@@ -52,8 +53,10 @@ class OperatorWorkflow:
     def _save_state(self, phase: str, data: dict) -> None:
         try:
             uid = self.user_id
-        except BrakKontaAdmina:
-            uid = None  # preflight ma zapisac wynik takze wtedy, gdy baza lezy
+        except BrakKontaAdmina as e:
+            # Preflight ma zapisac wynik takze wtedy, gdy baza lezy.
+            log.warning("Stan operatora bez konta: %s", e)
+            uid = None
         payload = {
             "phase": phase,
             "updated_at": datetime.now().isoformat(),
@@ -137,7 +140,7 @@ class OperatorWorkflow:
         if dry_run:
             cmd.append("--dry-run")
 
-        self._notify(f"Operator: start daily_agent draft (user_id={self.user_id})")
+        self._notify("Operator: start daily_agent draft")
         t0 = time.monotonic()
         try:
             # Ten sam interpreter i PYTHONPATH co run_capability (G-operator-4).
@@ -202,7 +205,7 @@ class OperatorWorkflow:
         skip_smoke: bool = False,
         dry_run_pipeline: bool = False,
     ) -> tuple[Path, Path]:
-        self._notify(f"Operator: start FULL (user_id={self.user_id})")
+        self._notify("Operator: start FULL")
         smoke_results: list[RunResult] = []
 
         pf = self.run_preflight()
@@ -230,7 +233,7 @@ class OperatorWorkflow:
         if not critical_fail and (pipeline_result is None or pipeline_result.ok):
             reviews = self.run_review()
 
-        extra = {"review": reviews, "user_id": self.user_id}
+        extra = {"review": reviews}
         json_p, md_p = write_report("full", smoke_results, extra)
         self._notify(f"Operator: done. Report: {md_p.name}")
         return json_p, md_p
