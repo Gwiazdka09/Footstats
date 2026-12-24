@@ -51,10 +51,12 @@ const SettingsView = ({ status, apiFetch, onSave, user, isAdmin, onAccountUpdate
     setPasswordLoading(true);
     setPasswordMsg('');
     try {
-      await apiFetch('/auth/change-password', {
+      const data = await apiFetch('/auth/change-password', {
         method: 'POST',
         body: JSON.stringify({ current_password: currentPassword, new_password: newPassword })
       });
+      // Zmiana hasła unieważnia stary token; bez podmiany następne zapytanie wylogowuje.
+      onAccountUpdate({ access_token: data.access_token, username: me?.username || user });
       setCurrentPassword('');
       setNewPassword('');
       setPasswordMsg('Hasło zmienione!');

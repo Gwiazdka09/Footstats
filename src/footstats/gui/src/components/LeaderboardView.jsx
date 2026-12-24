@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Trophy } from 'lucide-react';
 import { motion } from 'framer-motion';
 import HistoryCouponRow from './HistoryCouponRow';
@@ -59,6 +59,10 @@ const LeaderboardView = ({ apiFetch }) => {
   const [pendingError, setPendingError] = useState(false);
   const [optIn, setOptIn] = useState(null);
   const [savingOptIn, setSavingOptIn] = useState(false);
+  const [leadersError, setLeadersError] = useState(false);
+  const [couponsError, setCouponsError] = useState(false);
+  const [proba, setProba] = useState(0);
+  const wybranyRef = useRef(null);
 
   // Ponowienie czyści baner dopiero po udanym pobraniu; błąd zostawia go na ekranie.
   const loadPending = () =>
@@ -91,29 +95,29 @@ const LeaderboardView = ({ apiFetch }) => {
     }
   };
 
+  // `alive`: wolniejsza odpowiedź dla poprzedniego filtra nie może nadpisać nowszej.
   useEffect(() => {
+    let alive = true;
     setLoading(true);
     apiFetch(`/leaderboard?sort=${sort}&days=${days}`)
-      .then(data => {
-        setLeaders(data);
-        setLoading(false);
-      })
-      .catch(() => {
-        setLeaders([]);
-        setLoading(false);
-      });
-  }, [sort, days]);
+      .then(data => { if (alive) { setLeaders(data); setLeadersError(false); } })
+      .catch(() => { if (alive) { setLeaders([]); setLeadersError(true); } })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [sort, days, proba]);
 
   const selectUser = async (username) => {
+    wybranyRef.current = username;
     setSelected(username);
     setLoadingCoupons(true);
+    setCouponsError(false);
     try {
       const data = await apiFetch(`/leaderboard/${encodeURIComponent(username)}/coupons`);
-      setSharedCoupons(data);
+      if (wybranyRef.current === username) setSharedCoupons(data);
     } catch {
-      setSharedCoupons([]);
+      if (wybranyRef.current === username) { setSharedCoupons([]); setCouponsError(true); }
     } finally {
-      setLoadingCoupons(false);
+      if (wybranyRef.current === username) setLoadingCoupons(false);
     }
   };
 
@@ -204,7 +208,9 @@ const LeaderboardView = ({ apiFetch }) => {
         </div>
       </div>
 
-      {leaders.length === 0 ? (
+      {leadersError ? (
+        <ErrorBanner message="Nie udało się pobrać rankingu" onRetry={() => setProba(n => n + 1)} />
+      ) : leaders.length === 0 ? (
         <div className="glass-card text-center py-20 px-12 flex flex-col items-center gap-4" style={{ color: 'var(--text-muted)' }}>
           <Trophy size={40} />
           <p>Nikt nie jest jeszcze na liście.</p>
@@ -307,10 +313,12 @@ const LeaderboardView = ({ apiFetch }) => {
           <h2 className="text-2xl font-bold mb-6">Kupony: {selected}</h2>
           {loadingCoupons ? (
             <div className="text-center py-12" style={{ color: 'var(--text-muted)' }}>Ładowanie kuponów...</div>
+          ) : couponsError ? (
+            <ErrorBanner message="Nie udało się pobrać kuponów typera" onRetry={() => selectUser(selected)} />
           ) : sharedCoupons.length > 0 ? (
             <div className="grid grid-cols-1 gap-4">
               {sharedCoupons.map(c => (
-                <HistoryCouponRow key={c.id} c={c} apiFetch={apiFetch} />
+                <HistoryCouponRow key={c.id} c={c} apiFetch={apiFetch} readOnly />
               ))}
             </div>
           ) : (

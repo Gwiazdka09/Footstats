@@ -50,8 +50,9 @@ function Injuries({ list, align }) {
   );
 }
 
-// Procenty z API: Poisson i rynek są w %, Bzzoiro bywa ułamkiem — normalizujemy.
-const pct = v => (v == null ? '—' : `${(v <= 1 ? v * 100 : v).toFixed(1)}%`);
+// Karta z API ma wszystko w procentach 0-100 (core/opis_meczu). Zgadywanie „<= 1 to ułamek”
+// robiło z 0,8% szansy outsidera 80%.
+const pct = v => (v == null ? '—' : `${Number(v).toFixed(1)}%`);
 
 function WierszRynku({ nazwa, poisson, bzzoiro, rynek }) {
   return (

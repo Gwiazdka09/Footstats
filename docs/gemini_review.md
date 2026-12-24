@@ -2198,7 +2198,7 @@ Pliki nieprzeczytane: brak (w `data_fetcher.py` brak krytycznych błędów produ
 | G-tor-1 | Brak `prob_over_25` dawał Under 2.5 = 100% (`quick_picks`) | NAPRAWIONE w `feat/ramie-kursow`; w danych nie wystąpiło (0/173 w terminarzu, 0 w `model_log`) |
 | G-tor-2 | `_bzz_parse_prob`: 0,7% czytane jako 70% | NAPRAWIONE w `feat/ramie-kursow`; w danych nie wystąpiło (0/173) |
 | G-tor-3 | `sily_ligowe` bez minimum na stronę i bez ściągania | OTWARTE — zmiana modelu, DC-MLE ma regularyzację |
-| G-tor-4 | Stare referencje `pred`/`odds` w `indeks` po korektach kadr/kontuzji | OTWARTE — do weryfikacji w kodzie |
+| G-tor-4 | Stare referencje `pred`/`odds` w `indeks` po korektach kadr/kontuzji | NAPRAWIONE — PR #165 |
 | G-tor-5a | Strefa czasowa w oknie 48h | ODRZUCONE — źródło oddaje UTC (173/173 z „Z”), Cloud Run liczy w UTC |
 | G-tor-5b | Próg zmęczenia 72h liczony na pełnych dniach | OTWARTE — dotyka ok. 0,1% meczów (25 z 29 507) |
 | G-tor-6 | BTTS sprzed korekty tau | DUPLIKAT — PR #158, po 01.01 |
@@ -2401,5 +2401,22 @@ Pliki nieprzeczytane: brak.
 - Zysk: Likwiduje kolejną rozjechaną kopię mapowania nazw rynków (źródło `G-cli-4`) i dodaje spójną obsługę wariantów zapisu (`Over 2.5`, `over2,5`, `BTTS NIE`); mierzalne testem parametrycznym wszystkich typów wypisywanych w pomocy `_analiza_kuponu`.
 - Koszt/ryzyko: mały — podmiana ~15 linii w jednej funkcji lokalnego CLI, bez wpływu na produkcję.
 
+## GUI (`src/footstats/gui/src`) — przegląd 24.12.2026
 
+Wszystkie 12 znalezisk potwierdzone w kodzie. Każda poprawka zachowania poza G-gui-3/6 (testy Pythona)
+ma test GUI, który pada na wersji sprzed zmiany; MarketsPanel bez osobnego testu.
 
+| ID | Znalezisko | Status |
+|---|---|---|
+| G-gui-1 | App/LoginView: po resecie hasła adres zostawał na `/reset-password`, więc po zalogowaniu dalej był ekran logowania | NAPRAWIONE — PR #172: reset i logowanie czyszczą adres (znika też token z historii) |
+| G-gui-2 | SettingsView: zmiana hasła gubiła nowy token z API → wylogowanie przy następnym zapytaniu | NAPRAWIONE — PR #172: token podmieniany |
+| G-gui-3 | Błędne aktualne hasło = 401 = wylogowanie zamiast komunikatu | NAPRAWIONE — PR #172: backend oddaje 403 (sesja jest ważna) |
+| G-gui-4 | `apiFetch` robił `json()` na 204 → dezaktywacja konta kończyła się błędem mimo sukcesu | NAPRAWIONE — PR #172: 204 → `null` |
+| G-gui-5 | Wylogowanie nie czyściło salda i kuponów w pamięci | NAPRAWIONE — PR #172: stan zerowany; dodatkowo spóźnione odpowiedzi starej sesji są pomijane |
+| G-gui-6 | `/matches/analyze` bez `odds` → panel „Wszystkie rynki” miał same kursy z modelu | NAPRAWIONE — PR #172: `build_tips` oddaje `odds` |
+| G-gui-7 | Karta admina: 0,8% pokazywane jako 80% | NAPRAWIONE — PR #172: bez zgadywania ułamka |
+| G-gui-8 | Cudze kupony w rankingu miały przyciski rozliczania i udostępniania | NAPRAWIONE — PR #172: `readOnly` |
+| G-gui-9 | Kreator pokazywał błąd tylko w kroku 5 | NAPRAWIONE — PR #172: baner w każdym kroku, z ponowieniem listy meczów |
+| G-gui-10 | Kreator pokazywał godziny UTC jako polskie | NAPRAWIONE — PR #172: `lib/czas.startMeczu` (Europe/Warsaw) |
+| G-gui-11 | BetBuilder: combo dało się dodać z kursem poprzedniego zestawu; błędy połykane | NAPRAWIONE — PR #172: przycisk czeka na odpowiedź, błąd widoczny (też w MarketsPanel) |
+| G-gui-12 | Ranking: spóźniona odpowiedź nadpisywała nowszą, awaria wyglądała jak pusta lista | NAPRAWIONE — PR #172: odrzucanie starych odpowiedzi + baner błędu |

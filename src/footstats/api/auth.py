@@ -490,8 +490,10 @@ def change_password(req: ChangePasswordRequest, user_id: int = Depends(require_a
         ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Użytkownik nie znaleziony")
+    # 403, nie 401: sesja jest ważna. Na 401 GUI wylogowuje, więc literówka w haśle
+    # wyrzucała z aplikacji bez komunikatu.
     if not _verify_password(req.current_password, row["password_hash"]):
-        raise HTTPException(status_code=401, detail="Nieprawidłowe aktualne hasło")
+        raise HTTPException(status_code=403, detail="Nieprawidłowe aktualne hasło")
     new_hash = bcrypt.hashpw(req.new_password.encode(), bcrypt.gensalt()).decode()
     with connect() as conn:
         conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (new_hash, user_id))
@@ -681,7 +683,7 @@ def delete_account(req: DeleteAccountRequest, user_id: int = Depends(require_aut
     if row["is_admin"]:
         raise HTTPException(status_code=400, detail="Konto administratora nie można usunąć tą metodą")
     if not _verify_password(req.password, row["password_hash"]):
-        raise HTTPException(status_code=401, detail="Nieprawidłowe hasło")
+        raise HTTPException(status_code=403, detail="Nieprawidłowe hasło")
 
     anon_hash = bcrypt.hashpw(os.urandom(32), bcrypt.gensalt()).decode()
     with connect() as conn:
@@ -839,7 +841,7 @@ def change_username(req: ChangeUsernameRequest, user_id: int = Depends(require_a
     if not row:
         raise HTTPException(status_code=404, detail="Użytkownik nie znaleziony")
     if not _verify_password(req.current_password, row["password_hash"]):
-        raise HTTPException(status_code=401, detail="Nieprawidłowe aktualne hasło")
+        raise HTTPException(status_code=403, detail="Nieprawidłowe aktualne hasło")
     try:
         with connect() as conn:
             conn.execute("UPDATE users SET username = ? WHERE id = ?", (req.new_username, user_id))
