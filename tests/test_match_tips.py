@@ -132,3 +132,12 @@ def test_kompletne_prob_bez_zmian():
     assert t["BTTS"]["prob"] == 45.0
     assert t["BTTS nie"]["prob"] == 55.0
     assert t["1"]["prob"] == 50.0
+
+
+def test_analiza_oddaje_kursy_rynkowe_dla_katalogu_rynkow():
+    """Bez `odds` panel „Wszystkie rynki” pokazywał wyłącznie kursy z modelu."""
+    kursy = {"home": 1.9, "draw": 3.4, "away": 4.1, "over_2_5": 1.85}
+    mecz = {"id": 1, "gosp": "A", "gosc": "B", "odds": kursy}
+
+    assert build_tips(mecz)["odds"] == kursy
+    assert build_tips({**mecz, "odds": None})["odds"] == {}

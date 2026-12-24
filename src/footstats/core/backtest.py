@@ -322,8 +322,8 @@ def get_stats(days: int = 30) -> dict:
         filtered = {k: v for k, v in group_dict.items() if v["total"] >= 3}
         if not filtered:
             return None, None
-        best  = max(filtered, key=lambda k: filtered[k]["accuracy_pct"] or 0)
-        worst = min(filtered, key=lambda k: filtered[k]["accuracy_pct"] or 100)
+        best  = max(filtered, key=lambda k: filtered[k]["accuracy_pct"])
+        worst = min(filtered, key=lambda k: filtered[k]["accuracy_pct"])
         return best, worst
 
     best_market, worst_market = _best_worst(by_market)

@@ -17,6 +17,10 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
+# Każdy wniosek to osobne zapytanie do Groqa w trakcie joba z limitem czasu.
+# Zaległości schodzą partiami, od najnowszych meczów.
+MAX_ANALIZ_NA_PRZEBIEG = 12
+
 _PROMPT_ANALIZA = """
 Jesteś analitykiem piłkarskim oceniającym dlaczego AI postawiła zły typ.
 
@@ -122,7 +126,10 @@ def _zapisz_feedback(match_id: int, prediction_details: dict, reason: str) -> No
 
 def pobierz_ostatnie_wnioski(n: int = 3) -> list[str]:
     """
-    Zwraca n ostatnich wniosków z ai_feedback — każdy ZE ZNACZNIKIEM wyniku.
+    Zwraca wnioski z n ostatnich MECZÓW — każdy ZE ZNACZNIKIEM wyniku.
+
+    Kolejność po dacie meczu, nie po dacie zapisu: przy nadrabianiu zaległości
+    data zapisu grupowałaby osobno porażki i osobno trafienia.
 
     Znacznik jest obowiązkowy, odkąd baza lekcji zawiera też trafienia
     (13.08.2026). Bez niego wniosek „typ obronił się procesem" trafiał do
@@ -137,7 +144,7 @@ def pobierz_ostatnie_wnioski(n: int = 3) -> list[str]:
                    p.match_date, p.tip_correct
             FROM ai_feedback f
             JOIN predictions p ON p.id = f.match_id
-            ORDER BY f.created_at DESC
+            ORDER BY p.match_date DESC, f.created_at DESC
             LIMIT ?
             """,
             (n,),
@@ -161,21 +168,25 @@ def analizuj_porazki(
 
     `analizuj_trafienia` domyślnie WYŁĄCZONE: włączenie pisze do produkcyjnego
     `ai_feedback` i pali tokeny Groqa, więc ma być świadomą decyzją, a nie
-    efektem ubocznym aktualizacji.
+    efektem ubocznym aktualizacji. Potok dzienny włącza je od 24.12.2026 (zgoda
+    właściciela): baza miała wnioski z 24 na 24 porażek i 3 na 42 trafień.
+
+    Na przebieg najwyżej `MAX_ANALIZ_NA_PRZEBIEG` meczów, od najnowszych.
     """
     from footstats.ai.client import zapytaj_ai
 
     porazki = _pobierz_porazki(days_back)
     trafienia = _pobierz_do_analizy(days_back, trafione=True) if analizuj_trafienia else []
-    do_analizy = porazki + trafienia
-    stats = {"analyzed": 0, "skipped": 0, "errors": 0}
+    wszystkie = sorted(porazki + trafienia, key=lambda p: str(p["match_date"]), reverse=True)
+    do_analizy = wszystkie[:MAX_ANALIZ_NA_PRZEBIEG]
+    stats = {"analyzed": 0, "skipped": len(wszystkie) - len(do_analizy), "errors": 0}
 
     if not do_analizy:
         print("[PostMatchAnalyzer] Brak nowych rozliczeń do przeanalizowania.")
         return stats
 
     print(f"[PostMatchAnalyzer] Do analizy: {len(porazki)} porażek"
-          f" + {len(trafienia)} trafień")
+          f" + {len(trafienia)} trafień, w tym przebiegu {len(do_analizy)}")
 
     for p in do_analizy:
         trafiony = bool(p.get("tip_correct"))

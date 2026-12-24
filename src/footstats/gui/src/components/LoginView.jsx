@@ -3,6 +3,14 @@ import { motion } from 'framer-motion';
 import { API_BASE } from '../lib/api';
 import BirthMonthYear, { birthYm } from './BirthMonthYear';
 
+// Po resecie i po zalogowaniu adres nie może zostać na /reset-password — App pokazuje
+// wtedy zawsze ekran logowania, a jednorazowy token leżałby w historii przeglądarki.
+const opuscAdresResetu = () => {
+  if (window.location.pathname.includes('reset-password')) {
+    window.history.replaceState({}, '', '/');
+  }
+};
+
 const LoginView = ({ setToken, setUser }) => {
   const [mode, setMode] = useState('login'); // 'login' | 'register' | 'forgot' | 'reset'
   const [username, setUsername] = useState('');
@@ -62,6 +70,7 @@ const LoginView = ({ setToken, setUser }) => {
         const response = await post('/auth/reset-password', { token: resetToken, new_password: password });
         if (!response.ok) throw new Error(await extractError(response, 'Nie udało się zresetować hasła'));
         setNotice('Hasło zmienione. Możesz się zalogować.');
+        opuscAdresResetu();
         setMode('login');
         setPassword('');
         return;
@@ -79,6 +88,7 @@ const LoginView = ({ setToken, setUser }) => {
         throw new Error(await extractError(response, isRegister ? 'Nie udało się utworzyć konta' : 'Błędne dane logowania'));
       }
       const data = await response.json();
+      opuscAdresResetu();
       setUser(username);
       setToken(data.access_token);
     } catch (err) {

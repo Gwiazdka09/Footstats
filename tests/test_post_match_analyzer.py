@@ -453,3 +453,25 @@ def test_awaria_embeddingu_nie_psuje_zapisu(db, monkeypatch):
     conn = sqlite3.connect(db)
     assert conn.execute("SELECT COUNT(*) FROM ai_feedback").fetchone()[0] == 1
     conn.close()
+
+
+def test_przebieg_ma_limit_i_bierze_najnowsze(monkeypatch, groq):
+    mecze = [{"id": i, "match_date": f"2026-12-{i:02d}", "team_home": f"M{i}", "team_away": "Y",
+              "ai_tip": "1", "ai_confidence": 60, "actual_result": "1-0", "tip_correct": i % 2}
+             for i in range(1, 21)]
+    monkeypatch.setattr(pma, "_pobierz_do_analizy",
+                        lambda dni, trafione: [m for m in mecze if m["tip_correct"] == int(trafione)])
+    zapisane: list[int] = []
+    monkeypatch.setattr(pma, "_zapisz_feedback", lambda mid, *a: zapisane.append(mid))
+
+    stats = pma.analizuj_porazki(analizuj_trafienia=True)
+
+    assert zapisane == list(range(20, 20 - pma.MAX_ANALIZ_NA_PRZEBIEG, -1))
+    assert stats["skipped"] == 20 - pma.MAX_ANALIZ_NA_PRZEBIEG
+
+
+def test_potok_dzienny_wlacza_wnioski_z_trafien():
+    import inspect
+
+    from footstats import daily_agent
+    assert "analizuj_trafienia=True" in inspect.getsource(daily_agent)

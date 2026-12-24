@@ -5,6 +5,8 @@ import {
 import { motion } from 'framer-motion';
 import { getLeagueFlag } from '../../lib/leagues';
 import { groupTips } from '../../lib/tips';
+import { startMeczu } from '../../lib/czas';
+import { ErrorBanner } from '../ui';
 import MarketsPanel from './MarketsPanel';
 import BetBuilderPanel from './BetBuilderPanel';
 
@@ -33,6 +35,7 @@ const CouponWizard = ({ apiFetch, onComplete, onCancel, initialProposal }) => {
 
   const loadMatches = async () => {
     setLoading(true);
+    setError('');
     try {
       const data = await apiFetch('/matches/today');
       setMatches(data);
@@ -87,6 +90,7 @@ const CouponWizard = ({ apiFetch, onComplete, onCancel, initialProposal }) => {
 
   const handleAnalyze = async () => {
     setLoading(true);
+    setError('');
     setStep(2);
     try {
       const data = await apiFetch('/matches/analyze', {
@@ -127,6 +131,7 @@ const CouponWizard = ({ apiFetch, onComplete, onCancel, initialProposal }) => {
 
   const calculateKelly = async () => {
     setLoading(true);
+    setError('');
     try {
       const data = await apiFetch('/coupon/kelly', {
         method: 'POST',
@@ -144,6 +149,7 @@ const CouponWizard = ({ apiFetch, onComplete, onCancel, initialProposal }) => {
 
   const placeCoupon = async () => {
     setLoading(true);
+    setError('');
     try {
       const totalOdds = selections.reduce((acc, s) => acc * s.odds, 1.0);
       await apiFetch('/coupon/place', {
@@ -194,6 +200,11 @@ const CouponWizard = ({ apiFetch, onComplete, onCancel, initialProposal }) => {
         ))}
       </div>
 
+      {/* Błąd z KAŻDEGO kroku — wcześniej widać go było tylko w piątym */}
+      {error && (
+        <ErrorBanner message={error} onRetry={step === 1 && matches.length === 0 ? loadMatches : undefined} />
+      )}
+
       {/* Steps Content */}
       <div className="min-h-[400px]">
         {step === 1 && (
@@ -235,7 +246,7 @@ const CouponWizard = ({ apiFetch, onComplete, onCancel, initialProposal }) => {
                               <div className="flex justify-between items-start mb-2">
                                 <span className="text-xs font-bold uppercase tracking-widest text-indigo-400">{getLeagueFlag(m.liga)} {m.liga}</span>
                                 <span className="text-xs text-slate-500">
-                                  {m.data && new Date(m.data).toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit' })} {m.godzina}
+                                  {startMeczu(m)}
                                 </span>
                               </div>
                               <p className="font-bold text-lg">{m.gosp} vs {m.gosc}</p>
@@ -418,8 +429,6 @@ const CouponWizard = ({ apiFetch, onComplete, onCancel, initialProposal }) => {
                   <span className="text-emerald-400">{(stake * selections.reduce((acc, s) => acc * s.odds, 1.0)).toFixed(2)} PLN</span>
                 </div>
               </div>
-
-              {error && <p className="text-rose-400 text-sm mb-4 text-center">{error}</p>}
 
               <div className="flex gap-4">
                 <button onClick={() => setStep(4)} className="flex-1 py-4 text-slate-500 font-bold hover:text-white transition-colors">Wróć</button>

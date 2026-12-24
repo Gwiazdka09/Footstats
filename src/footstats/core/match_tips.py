@@ -130,4 +130,7 @@ def build_tips(m: dict) -> dict:
         "prob_home": ph, "prob_draw": pr, "prob_away": pp,
         "prob_over": po, "prob_btts": pbt, "tips": tips,
         "suggested_tip": suggested_tip,
+        # Kreator oddaje je do /markets/catalog; bez nich „Wszystkie rynki” miały same
+        # kursy wyliczone z modelu zamiast rynkowych.
+        "odds": odds,
     }

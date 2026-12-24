@@ -724,6 +724,7 @@ def raport_przewagi_nad_kursem(conn) -> None:
         SELECT status, total_odds, stake_pln, payout_pln, legs_json
         FROM coupons
         WHERE status IN ('WON', 'LOST') AND kupon_type = 'SINGLE'
+          AND user_id = (SELECT id FROM users WHERE username = 'System')
     """)
     if not wiersze:
         print("  BRAK DANYCH — brak rozliczonych kuponow SINGLE w `coupons`.")

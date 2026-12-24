@@ -92,7 +92,7 @@ def test_usuniecie_konta_wymaga_hasla(baza, naglowki):
     r = client.request("DELETE", "/api/auth/me", headers=naglowki,
                        json={"password": "zle-haslo"})
 
-    assert r.status_code == 401
+    assert r.status_code == 403
     assert baza["conn"].zawierajace("UPDATE users") == []
 
 
@@ -176,7 +176,7 @@ def test_zmiana_loginu_wymaga_hasla(baza, naglowki):
     r = client.post("/api/auth/change-username", headers=naglowki,
                     json={"current_password": "zle", "new_username": "nowy_login"})
 
-    assert r.status_code == 401
+    assert r.status_code == 403
     assert baza["conn"].zawierajace("UPDATE users") == []
 
 
@@ -335,4 +335,13 @@ def test_nonce_bez_tokenu_odrzucony(baza):
     r = client.post("/api/telegram/link/start")
 
     assert r.status_code in (401, 403)
+    assert baza["conn"].zawierajace("UPDATE users") == []
+
+
+def test_zmiana_hasla_ze_zlym_haslem_to_403_a_nie_401(baza, naglowki):
+    """401 znaczy „sesja nieważna” i GUI wylogowuje — literówka wyrzucała z aplikacji."""
+    r = client.post("/api/auth/change-password", headers=naglowki,
+                    json={"current_password": "zle", "new_password": "nowe-haslo-123"})
+
+    assert r.status_code == 403
     assert baza["conn"].zawierajace("UPDATE users") == []
