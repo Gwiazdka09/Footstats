@@ -327,3 +327,10 @@ historii pogarsza LL 1X2 o co najmniej 0,001 przy z ≥ 2 w obu okresach osobno.
 39 lig, 12 405 i 17 729 meczów. Reguła spełniona, więc `quick_picks` dolewa na żywo mecze
 rozegrane po zbudowaniu obrazu (`dolej_swieze`, wyłącznik `DATASET_DOLEWKA=0`). Pomiary
 i backtesty dalej czytają sam plik. Zysk dotyczy ramienia Poissona sprzed mieszania z rynkiem.
+
+## 24.12.2026: pisownia nazw klubów
+
+W 60 dniach 416 z 1943 ocen (21%) miało klub, którego Poisson nie znalazł w historii przez samą
+pisownię albo przez brak ligi w danych. Po dopisaniu ręcznie sprawdzonych aliasów zostaje 195 (10%),
+głównie puchary i ligi spoza datasetu. Wzory modelu się nie zmieniły, ale przy ocenie pomiaru wagi
+rynku (18.12–01.01) pamiętaj, że od wdrożenia `poisson-dc` obejmuje więcej meczów.

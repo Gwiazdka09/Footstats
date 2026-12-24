@@ -488,7 +488,7 @@ Pliki nieprzeczytane (3/11): `__init__.py` (pusty), `scoring.py`, `output.py`.
 - Pewność: wysoka
 
 ### G-ai-2 · `oceń_kupon()` i `ai_sprawdz_kupon()` nie przekazują `schemat=None` do `_zapytaj_typera`, łamiąc parsowanie `SCORE:`
-- Status: POTWIERDZONE → DECYZJA WŁAŚCICIELA: naprawa (`schemat=None`) włączy realne weta kuponów w fazie final (`daily_agent.py:1309-1321`) — zmiana zachowania; najpierw sprawdzić w logach, czy scout zwraca `SCORE:`
+- Status: ZAMKNIĘTE BEZ ZMIAN — decyzja właściciela 24.12: weto AI zostaje wyłączone (krok i tak nie działa przy FINAL_ZAPIS_KUPONU=0). Kontekst: naprawa (`schemat=None`) włączy realne weta kuponów w fazie final (`daily_agent.py:1309-1321`) — zmiana zachowania; najpierw sprawdzić w logach, czy scout zwraca `SCORE:`
 - Miejsce: `src/footstats/ai/analyzer.py:1023, 1051` (oraz `:181-206`)
 - Kod:
   ```python
@@ -2448,3 +2448,13 @@ Przejrzane 13 używanych skryptów; jednorazowe pomiary i `archive/` pominięte.
 | G-noc-6 | Brak konta przerywa także `--dry-run` | NAPRAWIONE — PR #175 |
 | G-noc-7 | `_zapisz_kupon_do_db` nie łapie `BrakKontaAdmina` | NAPRAWIONE — PR #175 |
 | G-noc-8 | Preflight nie sprawdza praw admina | NAPRAWIONE — PR #175 |
+
+### Recenzja poprawek i aliasów (24.12)
+
+| Id | Uwaga | Status |
+|---|---|---|
+| G-draft-1 | Blokada pamięci podręcznej nie obejmuje usuwania | NAPRAWIONE — PR #177 |
+| G-draft-2, 4 | Operator pyta o konto przed preflightem | NAPRAWIONE — PR #175 |
+| G-draft-3 | Zbyt szerokie `except` przy zapisie kuponu | NAPRAWIONE — PR #175 |
+| G-nazwy-1 | „San Luis” z innego kraju dostaje historię z Meksyku | NAPRAWIONE — PR #178 |
+| G-nazwy-2..6 | Aliasy na jedno słowo łapią inne kluby i omijają kontrolę świeżości | NAPRAWIONE — PR #178, cel to pełna nazwa |
