@@ -228,7 +228,6 @@ BASELINE: dict[str, int] = {
     "scrapers/bzzoiro.py": 3,
     "scrapers/closing_odds.py": 2,
     "scrapers/clubelo.py": 3,
-    "scrapers/enriched.py": 1,
     "scrapers/fixtures_fallback.py": 2,
     "scrapers/flashscore_match.py": 1,
     "scrapers/flashscore_results.py": 1,
@@ -280,7 +279,6 @@ BASELINE: dict[str, int] = {
     # pierwszym odczycie pliku dedup — brak pliku to stan normalny, log przy każdym
     # przebiegu byłby szumem. Uszkodzony plik ma już własny handler z ostrzeżeniem.
     "utils/telegram_notify.py": 1,
-    "weekly_report.py": 1,
 }
 
 

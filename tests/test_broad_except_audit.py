@@ -88,7 +88,6 @@ BASELINE: dict[str, int] = {
     "scrapers/api_football.py": 2,
     "scrapers/base_playwright.py": 1,
     "scrapers/bzzoiro.py": 4,
-    "scrapers/enriched.py": 2,
     "scrapers/flashscore_match.py": 4,
     "scrapers/flashscore_results.py": 4,
     "scrapers/form_scraper.py": 6,
@@ -111,7 +110,6 @@ BASELINE: dict[str, int] = {
     # i zwracal False bez slowa, wiec nieudane powiadomienie wygladalo tak samo
     # jak uzytkownik bez podpietego Telegrama. Zawezone + log.
     "utils/telegram_notify.py": 0,
-    "weekly_report.py": 4,
 }
 
 # Exempt from audit (CLI — scheduled for refactor in Phase 10.4)

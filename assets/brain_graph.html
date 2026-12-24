@@ -149,7 +149,6 @@
         {id:"flashscore_results", label:"flashscore_results.py\n(RESULTS FALLBACK)", group:"scrapers", color:"#FF6347", size:22, title:"FlashScore mobi fallback\nget_match_result, _parse_mobi_html"},
         {id:"api_football", label:"api_football.py\n(API-FOOTBALL)", group:"scrapers", color:"#FF6347", size:30, title:"APIFootball class\napi-sports.io (100 req/day)\nFixtures, results, stats"},
         {id:"football_data", label:"football_data.py\n(FD.CO.UK)", group:"scrapers", color:"#FF6347", size:24, title:"APIClient class\nfootball-data.co.uk API"},
-        {id:"enriched", label:"enriched.py\n(ENRICHMENT)", group:"scrapers", color:"#FF6347", size:26, title:"Data enrichment layer\npobierz_kontuzje, pobierz_konferencje,\npobierz_forme_xg, enrich_match_data\nOwn cache: _cache_get/_cache_set"},
         {id:"kursy", label:"kursy.py\n(BETEXPLORER)", group:"scrapers", color:"#FF6347", size:22, title:"BetExplorer odds scraper\nscrape_betexplorer, szukaj_kursy_meczu"},
         {id:"sts", label:"sts.py\n(STS TYPERZY)", group:"scrapers", color:"#FF6347", size:22, title:"Strefa Inspiracji (Playwright)\npobierz_typerzy, pobierz_kupony_typera,\nanalizuj_kupony_ai"},
         {id:"superbet", label:"superbet.py\n(SUPERBET)", group:"scrapers", color:"#FF6347", size:24, title:"SuperBet scraper (Playwright)\npobierz_typerzy, pobierz_kupony_typera,\npobierz_kupony_api, analizuj_kupony_ai\n1032 lines — largest scraper"},
@@ -169,7 +168,6 @@
         {id:"pdf_font", label:"pdf_font.py\n(FONT)", group:"export", color:"#20B2AA", size:16, title:"DejaVuSans font registration"},
         {id:"tables", label:"tables.py\n(RICH TABLES)", group:"export", color:"#20B2AA", size:24, title:"Rich console display\nwyswietl_naglowek, wyswietl_tabele,\nwyswietl_wyniki, wyswietl_predykcje"},
         {id:"json_export", label:"json_export.py\n(JSON)", group:"export", color:"#20B2AA", size:22, title:"JSON export: coupons, bankroll,\nai_feedback, daily_summary"},
-        {id:"weekly_report", label:"weekly_report.py\n(WEEKLY)", group:"export", color:"#20B2AA", size:22, title:"Weekly report: accuracy/ROI\nGroq summary + Telegram"},
 
         // === API / DASHBOARD (Blue) ===
         {id:"api_main", label:"api/main.py\n(FastAPI 12ep)", group:"api", color:"#4169E1", size:35, title:"REST API server (port 8000)\n12 endpoints: matches, stats, bankroll,\ncoupons, config, settings\nServes preview.html dashboard"},
@@ -267,8 +265,6 @@
         {from:"results_updater", to:"flashscore_results", color:"#FF6347", width:1, dashes:true, arrows:"to"},
         {from:"results_updater", to:"t_predictions", color:"#3CB371", width:2, arrows:"to"},
         {from:"referees", to:"referee_db", color:"#FF6347", width:2, arrows:"to"},
-        {from:"enriched", to:"api_football", color:"#FF6347", width:1, dashes:true, arrows:"to"},
-        {from:"enriched", to:"bzzoiro", color:"#FF6347", width:1, dashes:true, arrows:"to"},
 
         // --- API/Dashboard ---
         {from:"api_main", to:"t_coupons", color:"#4169E1", width:2, dashes:true, arrows:"to"},
@@ -289,7 +285,6 @@
         {from:"analyzer", to:"config", color:"#808080", width:1, dashes:true},
         {from:"api_football", to:"cache", color:"#778899", width:1, dashes:true, title:"Disk cache layer"},
         {from:"bzzoiro", to:"cache", color:"#778899", width:1, dashes:true, title:"RAM cache layer"},
-        {from:"weekly_report", to:"telegram", color:"#778899", width:1, arrows:"to", title:"Send report"},
 
         // --- CLI ---
         {from:"cli", to:"analyzer", color:"#9370DB", width:2, arrows:"to"},
