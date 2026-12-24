@@ -3,13 +3,15 @@ FootStats Dashboard — Streamlit
 Uruchom: streamlit run dashboard.py
 """
 
-from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 import pandas as pd
 import streamlit as st
 
-from footstats.utils import db as _db
+from footstats.core.walkforward import WF_DB_PATH
+from footstats.dashboard_dane import (
+    do_roi, krzywa_bankrolla, od_kiedy_pauza, polacz, wczytaj_wf_results,
+)
 
 st.set_page_config(
     page_title="FootStats Dashboard",
@@ -19,13 +21,8 @@ st.set_page_config(
 
 # ── Pomocnicze ────────────────────────────────────────────────────────────
 
-@contextmanager
-def _conn():
-    try:
-        with _db.connect() as conn:
-            yield conn
-    except (OSError, ValueError, RuntimeError):
-        yield None
+# G-cli-9: wspólny `polacz` z dashboard_dane (łapie psycopg2.Error, bez podwójnego yield).
+_conn = polacz
 
 
 def _load_predictions(days: int = 90) -> pd.DataFrame:
@@ -44,17 +41,8 @@ def _load_predictions(days: int = 90) -> pd.DataFrame:
 
 
 def _load_wf_results(league_filter: str | None = None) -> pd.DataFrame:
-    with _conn() as conn:
-        if conn is None:
-            return pd.DataFrame()
-        try:
-            sql = "SELECT * FROM wf_results ORDER BY match_date ASC"
-            df = pd.read_sql_query(sql, conn._raw)
-            if league_filter:
-                df = df[df["league"] == league_filter]
-        except (OSError, ValueError, KeyError):
-            df = pd.DataFrame()
-    return df
+    # G-cli-5: wf_results żyje w lokalnym SQLite, nie w Postgresie.
+    return wczytaj_wf_results(WF_DB_PATH, league_filter)
 
 
 def _load_pending() -> pd.DataFrame:
@@ -133,7 +121,7 @@ n_correct = int(df_eval["tip_correct"].sum()) if n_eval else 0
 acc       = round(n_correct / n_eval * 100, 1) if n_eval else None
 
 if not df_eval.empty and "odds" in df_eval.columns:
-    df_ev = df_eval.dropna(subset=["odds"])
+    df_ev = do_roi(df_eval)  # G-cli-7: tylko zweryfikowane kursy
     roi_num = sum(
         (r["odds"] - 1) if r["tip_correct"] == 1 else -1
         for _, r in df_ev.iterrows()
@@ -187,20 +175,11 @@ elif sekcja == "Bankroll & ROI":
     if df_eval.empty:
         st.info("Brak danych.")
     else:
-        df_curve = df_eval.sort_values("match_date").copy()
-
-        # Stawka 10 PLN flat betting lub z odds
+        # Stawka 10 PLN flat; ROI tylko na zweryfikowanych kursach (G-cli-6/7)
         STAWKA = 10.0
-        if "odds" in df_curve.columns:
-            df_curve["pnl"] = df_curve.apply(
-                lambda r: (r["odds"] - 1) * STAWKA if r["tip_correct"] == 1 else -STAWKA,
-                axis=1,
-            )
-        else:
-            df_curve["pnl"] = df_curve["tip_correct"].map({1: STAWKA, 0: -STAWKA})
-
-        df_curve["bankroll"] = 200 + df_curve["pnl"].cumsum()
-        df_curve["roi_cum"]  = df_curve["pnl"].cumsum() / (df_curve.index + 1) / STAWKA * 100
+        df_curve = krzywa_bankrolla(
+            do_roi(df_eval) if "odds" in df_eval.columns else df_eval, STAWKA, 200.0,
+        )
 
         st.markdown(f"#### Bankroll (start 200 PLN, stawka {STAWKA} PLN flat)")
         st.line_chart(df_curve.set_index("match_date")["bankroll"])
@@ -238,7 +217,7 @@ elif sekcja == "Bankroll & ROI":
 
         if pause_state.get("paused"):
             st.error(
-                f"⛔ Agent zapauzowany od `{pause_state.get('paused_at', '?')[:16]}`\n\n"
+                f"⛔ Agent zapauzowany od `{od_kiedy_pauza(pause_state)}`\n\n"
                 f"Powód: {pause_state.get('reason', '—')}"
             )
             if st.button("▶ Wznów agenta", type="primary"):
@@ -277,7 +256,7 @@ elif sekcja == "Accuracy per rynek":
             grp.rename(columns={
                 "ai_tip": "Rynek", "total": "Łącznie", "correct": "Trafionych",
                 "accuracy_pct": "Accuracy %"
-            }).style.applymap(_color_accuracy, subset=["Accuracy %"]),
+            }).style.map(_color_accuracy, subset=["Accuracy %"]),
             use_container_width=True,
         )
         st.bar_chart(grp.set_index("ai_tip")["accuracy_pct"])
@@ -307,7 +286,7 @@ elif sekcja == "Accuracy per liga":
             grp.rename(columns={
                 "league": "Liga", "total": "Łącznie", "correct": "Trafionych",
                 "accuracy_pct": "Accuracy %"
-            }).style.applymap(_color_accuracy, subset=["Accuracy %"]),
+            }).style.map(_color_accuracy, subset=["Accuracy %"]),
             use_container_width=True,
         )
 
@@ -350,7 +329,7 @@ elif sekcja == "Pasma pewności":
             grp.rename(columns={
                 "pasmo": "Pasmo pewności", "total": "Łącznie",
                 "correct": "Trafionych", "accuracy_pct": "Accuracy %"
-            }).style.applymap(_color_accuracy, subset=["Accuracy %"]),
+            }).style.map(_color_accuracy, subset=["Accuracy %"]),
             use_container_width=True,
         )
 
@@ -460,7 +439,7 @@ elif sekcja == "Walk-Forward Backtest":
             st.dataframe(
                 grp.rename(columns={"league": "Liga", "n": "Meczów", "acc_pct": "Accuracy %"})[
                     ["Liga", "Meczów", "acc_pct"]
-                ].style.applymap(_color_accuracy, subset=["acc_pct"]),
+                ].style.map(_color_accuracy, subset=["acc_pct"]),
                 use_container_width=True,
             )
 
@@ -533,7 +512,7 @@ elif sekcja == "Accuracy (A/B)":
             st.dataframe(
                 grp.rename(columns={"model": "Model", "n": "Meczów", "acc_pct": "Accuracy %"})[
                     ["Model", "Meczów", "acc_pct"]
-                ].style.applymap(_color_accuracy, subset=["acc_pct"]),
+                ].style.map(_color_accuracy, subset=["acc_pct"]),
                 use_container_width=True,
             )
             st.bar_chart(grp.set_index("model")["acc_pct"])
@@ -581,7 +560,7 @@ elif sekcja == "Accuracy (A/B)":
     st.markdown("---")
     st.markdown("### EV vs P&L (predykcje z ai_confidence + odds)")
     if not df_eval.empty and "odds" in df_eval.columns and "ai_confidence" in df_eval.columns:
-        df_ev2 = df_eval.dropna(subset=["odds", "ai_confidence"]).copy()
+        df_ev2 = do_roi(df_eval).dropna(subset=["ai_confidence"]).copy()
         df_ev2["ev_pct"] = ((df_ev2["ai_confidence"] / 100) * df_ev2["odds"] - 1) * 100
         STAWKA = 10.0
         df_ev2["pnl"] = df_ev2.apply(

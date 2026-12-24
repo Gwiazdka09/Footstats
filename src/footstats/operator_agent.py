@@ -15,6 +15,7 @@ import argparse
 import json
 import logging
 import sys
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -57,7 +58,7 @@ def main() -> int:
     from footstats.operator.workflow import OperatorWorkflow
 
     phase = args.only or args.faza
-    wf = OperatorWorkflow(user_id=args.user_id)
+    wf = OperatorWorkflow(user_id=args.user_id, dry_run=args.dry_run)
 
     if phase == "preflight":
         r = wf.run_preflight()
@@ -84,13 +85,26 @@ def main() -> int:
 
     json_p, md_p = wf.run_full(skip_smoke=args.skip_smoke, dry_run_pipeline=args.dry_run)
     print(f"Report: {md_p}")
+    return _kod_z_raportu(json_p)
+
+
+def _kod_z_raportu(json_p: Path) -> int:
+    """Kod wyjscia z raportu JSON: 1 tylko gdy raport zglasza porazki.
+
+    Zepsuty/brakujacy raport nie oznacza awarii przebiegu (swiadoma decyzja,
+    test_operator_agent_smoke_api), ale nie moze byc cichy (G-cli-11), a
+    `summary: null` nie moze wywracac operatora AttributeError.
+    """
     try:
         rep = json.loads(json_p.read_text(encoding="utf-8"))
-        if rep.get("summary", {}).get("fail", 0) > 0:
-            return 1
-    except (OSError, ValueError, KeyError):
-        pass
-    return 0
+    except (OSError, ValueError) as exc:
+        log.warning("Raport %s nieczytelny (%s) — kod wyjscia bez oceny", json_p, exc)
+        return 0
+    summary = rep.get("summary") if isinstance(rep, dict) else None
+    if not isinstance(summary, dict):
+        log.warning("Raport %s bez sekcji summary — kod wyjscia bez oceny", json_p)
+        return 0
+    return 1 if (summary.get("fail") or 0) > 0 else 0
 
 
 if __name__ == "__main__":

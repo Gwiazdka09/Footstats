@@ -70,6 +70,12 @@ class APIFootball:
         Sprawdza klucz przez /status endpoint (1 req).
         Pobiera tez aktualny licznik reqow z serwera (nadrzedny vs nasz lokalny).
         """
+        # Bramka obowiazuje tez tutaj (G-cli-12): przy APISPORTS_ENABLED=0
+        # walidacja klucza nie moze isc do sieci ani palic limitu.
+        from footstats.core.apisports_gate import wlaczone as _af_wlaczone
+
+        if not _af_wlaczone():
+            return False, "API-Football wylaczony (APISPORTS_ENABLED=0 lub blokada konta)"
         try:
             r = requests.get(f"{self.BASE}/status",
                              headers=self.headers, timeout=15)

@@ -73,7 +73,13 @@ jobs:
       # kryptograficznej to dług rosnący w ciszy — przy następnym CVE nikt nie odróżni
       # „znane i zaakceptowane" od „nowe".
       - name: pip-audit (dependency CVE)
-        run: python -m pip_audit -r requirements-api.lock -r requirements-jobs.lock
+        # WYJĄTEK 2026-12-24, zgoda właściciela: CVE-2026-137940 (pillow 13.0.0,
+        # GHSA-rr9w-vmjp-9cg9). Awaria procesu przy dzieleniu w `ImageMath`; pillow mamy
+        # tylko przez reportlab, a kod nie importuje PIL ani ImageMath. Najnowsze wydanie
+        # nie ma poprawki. USUNĄĆ, gdy wyjdzie poprawiona wersja (sprawdzić do 2027-01-24).
+        run: >-
+          python -m pip_audit -r requirements-api.lock -r requirements-jobs.lock
+          --ignore-vuln CVE-2026-137940
 
   secrets:
     runs-on: ubuntu-latest
