@@ -949,9 +949,21 @@ def main():
         _zbierz_migawke_kursow(dry_run=bool(args.dry_run))
 
     from footstats.core.bankroll import is_agent_paused
-    from footstats.utils.admin_user import resolve_admin_user_id
+    from footstats.utils.admin_user import BrakKontaAdmina, resolve_admin_user_id
 
-    admin_uid = resolve_admin_user_id()
+    try:
+        admin_uid = resolve_admin_user_id()
+    except BrakKontaAdmina as e:
+        # Bez konta nie ma gdzie zapisać kuponów ani salda. Kod 1 = job widoczny jako padnięty.
+        log.error("Przebieg przerwany: %s", e)
+        if not args.dry_run:
+            _wyslij_alarm(
+                "send_alert",
+                "przebieg PRZERWANY bez konta operatora, a powiadomienie nie doszlo",
+                "FootStats: przebieg przerwany",
+                f"{e}. Dzisiejsze typy nie powstaly.",
+            )
+        raise SystemExit(1) from e
     current_bankroll = _bankroll_do_przebiegu(args, admin_uid)
     date_label = args.date or datetime.now().strftime("%Y-%m-%d")
     dry_tag    = "  [yellow]⚠ DRY-RUN[/yellow]" if args.dry_run else ""

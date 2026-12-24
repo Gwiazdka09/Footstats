@@ -15,16 +15,22 @@ def get_operator_admin_username() -> str:
     return (os.getenv("OPERATOR_ADMIN_USERNAME", "Admin_JG") or "Admin_JG").strip()
 
 
-# Cache TYLKO udanych odczytów — fallback po chwilowym błędzie DB nie może
-# zostać zapamiętany na całe życie procesu (lru_cache cache'owało też fallback).
+# Cache TYLKO udanych odczytów — chwilowy błąd DB nie może zostać zapamiętany
+# na całe życie procesu.
 _admin_id_cache: dict[str, int] = {}
 _system_id_cache: dict[str, int] = {}
 
 
-def resolve_admin_user_id(fallback: int = 1) -> int:
-    """
-    Return user_id from users table.
-    On missing user or DB error - fallback (default 1), niecache'owany.
+class BrakKontaAdmina(RuntimeError):
+    """Nie wiadomo, na którym koncie zapisać kupony i saldo operatora."""
+
+
+def resolve_admin_user_id() -> int:
+    """`user_id` aktywnego konta operatora z prawami admina.
+
+    Raises:
+        BrakKontaAdmina: awaria bazy albo brak takiego konta. Do 24.12.2026 funkcja
+            oddawała wtedy domyślne 1, więc kupony i saldo mogły trafić na cudze konto.
     """
     username = get_operator_admin_username()
     if username in _admin_id_cache:
@@ -34,21 +40,17 @@ def resolve_admin_user_id(fallback: int = 1) -> int:
 
         with connect() as conn:
             row = conn.execute(
-                "SELECT id FROM users WHERE username = ? AND is_active = TRUE",
+                "SELECT id FROM users WHERE username = ? AND is_active = TRUE"
+                " AND is_admin = TRUE",
                 (username,),
             ).fetchone()
-        if row:
-            _admin_id_cache[username] = int(row["id"])
-            return _admin_id_cache[username]
-        log.warning(
-            "User %s not found in DB - fallback user_id=%s",
-            username,
-            fallback,
-        )
     except (OSError, ValueError, RuntimeError, psycopg2.Error) as exc:
-        # psycopg2.Error: martwa DB (np. quota-block 18-20.07) nie może wywalać agenta
-        log.warning("resolve_admin_user_id: %s - fallback user_id=%s", exc, fallback)
-    return fallback
+        raise BrakKontaAdmina(
+            f"Nie udało się odczytać konta operatora {username} ({type(exc).__name__})") from exc
+    if not row:
+        raise BrakKontaAdmina(f"Brak aktywnego konta admina {username}")
+    _admin_id_cache[username] = int(row["id"])
+    return _admin_id_cache[username]
 
 
 def clear_admin_user_cache() -> None:
