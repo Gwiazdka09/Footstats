@@ -228,10 +228,12 @@ def pipeline_health(
             # świeciły zielono, kiedy Poisson liczył 28% ocen, λ w dzienniku była
             # pusta w 100% wierszy, a CLV nie powstało ani razu. Szczegóły i progi
             # w `core/alarmy_jakosci`. Te same powody, ten sam jeden alarm.
-            from footstats.core.alarmy_jakosci import sprawdz_jakosc
+            from footstats.core.alarmy_jakosci import sprawdz_jakosc, sprawdz_wiek_datasetu
 
             powody_jakosci, jakosc = sprawdz_jakosc(conn)
             powody.extend(powody_jakosci)
+            powody_danych, jakosc["wiek_datasetu_dni"] = sprawdz_wiek_datasetu()
+            powody.extend(powody_danych)
     except Exception as e:  # noqa: BLE001 — monitor milczący przy własnej awarii
         # jest gorszy niż jego brak: sygnalizujemy problem zamiast zwracać 500,
         # bo 500 uruchamia retry Schedulera i zapętla alarm.
