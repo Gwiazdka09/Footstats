@@ -2435,3 +2435,16 @@ Przejrzane 13 używanych skryptów; jednorazowe pomiary i `archive/` pominięte.
 | G-scripts-6 | `clv_raport.py`: CLV z kuponów wszystkich kont | NAPRAWIONE — PR #173 |
 | G-scripts-7 | `accuracy_report.py` czyta lokalny SQLite | ODRZUCONE — tak ma być (dane backtestu); raport pisze to teraz wprost |
 | G-scripts-8 | `preflight_footstats.py`: PASS bez bazy, z kluczem „changeme” | NAPRAWIONE — PR #173; brak konta admina i Telegram to ostrzeżenia. `sanity_check.py` bez zmian |
+
+## Recenzja nocnych zmian (24.12)
+
+| Id | Uwaga | Status |
+|---|---|---|
+| G-noc-1 | Alarm pyta o kolumny cienia, zanim utworzy je job | BEZ ZMIAN — #171 scalamy dopiero po potwierdzeniu kolumn w bazie |
+| G-noc-2 | Draft przekracza 120 s | NAPRAWIONE — PR #177 (504 potwierdzone w logach 18–20.12) |
+| G-noc-3 | Fałszywy alarm cienia w dzień samych pucharów | NAPRAWIONE — PR #171, okno 72 h |
+| G-noc-4 | Dolewka dubluje mecz po zmianie pisowni klubu | NAPRAWIONE — PR #177 |
+| G-noc-5 | Brak konta admina wywraca preflight operatora | NAPRAWIONE — PR #175 |
+| G-noc-6 | Brak konta przerywa także `--dry-run` | NAPRAWIONE — PR #175 |
+| G-noc-7 | `_zapisz_kupon_do_db` nie łapie `BrakKontaAdmina` | NAPRAWIONE — PR #175 |
+| G-noc-8 | Preflight nie sprawdza praw admina | NAPRAWIONE — PR #175 |

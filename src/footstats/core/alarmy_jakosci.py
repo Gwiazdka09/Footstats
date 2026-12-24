@@ -111,8 +111,7 @@ def sprawdz_jakosc(conn) -> tuple[list[str], dict]:
         "SELECT COUNT(*) AS n,"
         " SUM(CASE WHEN model_source = 'poisson-dc' THEN 1 ELSE 0 END) AS pois,"
         " SUM(CASE WHEN model_source = 'poisson-dc' AND lambda_h IS NOT NULL"
-        "     THEN 1 ELSE 0 END) AS pois_lambda,"
-        " COUNT(p_dcmle_home) AS z_dcmle, COUNT(p_kursy_home) AS z_kursy"
+        "     THEN 1 ELSE 0 END) AS pois_lambda"
         " FROM model_log WHERE created_at > NOW() - INTERVAL '24 hours'"
     ).fetchone()
     n24, pois, pois_lambda = (_liczba(oceny, k) for k in ("n", "pois", "pois_lambda"))
@@ -133,23 +132,27 @@ def sprawdz_jakosc(conn) -> tuple[list[str], dict]:
             f"λ nie trafia do dziennika: 0 z {pois} ocen Poissona w 24h ma lambda_h"
         )
 
+    tn_wiersz = conn.execute(
+        "SELECT COUNT(*) AS n,"
+        " COUNT(absencje_pewne_home) + COUNT(absencje_pewne_away) AS tn,"
+        " SUM(CASE WHEN model_source = 'poisson-dc' THEN 1 ELSE 0 END) AS pois,"
+        " COUNT(p_dcmle_home) AS z_dcmle, COUNT(p_kursy_home) AS z_kursy"
+        " FROM model_log WHERE created_at > NOW() - INTERVAL '72 hours'"
+    ).fetchone()
+    n72, team_news = _liczba(tn_wiersz, "n"), _liczba(tn_wiersz, "tn")
+
     # Cień (DC-MLE, kursy) nie wpływa na typy, więc jego śmierci nie widać nigdzie
     # indziej — a pomiar przełączenia ramienia potrzebuje 400 kompletnych wierszy.
-    z_dcmle, z_kursy = _liczba(oceny, "z_dcmle"), _liczba(oceny, "z_kursy")
-    if pois >= MIN_OCEN_POISSONA_LAMBDA:
+    # Okno 72 h, bo w dzień samych pucharów DC-MLE słusznie milczy (pary z dwóch lig).
+    z_dcmle, z_kursy = _liczba(tn_wiersz, "z_dcmle"), _liczba(tn_wiersz, "z_kursy")
+    if _liczba(tn_wiersz, "pois") >= MIN_OCEN_POISSONA_LAMBDA:
         martwe = [nazwa for nazwa, ile in (("DC-MLE", z_dcmle), ("kursy", z_kursy)) if ile == 0]
         if martwe:
             powody.append(
                 f"cień modelu nie zapisuje się do dziennika ({', '.join(martwe)}):"
-                f" 0 z {n24} ocen w 24h"
+                f" 0 z {n72} ocen w 72h"
             )
 
-    tn_wiersz = conn.execute(
-        "SELECT COUNT(*) AS n,"
-        " COUNT(absencje_pewne_home) + COUNT(absencje_pewne_away) AS tn"
-        " FROM model_log WHERE created_at > NOW() - INTERVAL '72 hours'"
-    ).fetchone()
-    n72, team_news = _liczba(tn_wiersz, "n"), _liczba(tn_wiersz, "tn")
     # Wyłączony kanał to decyzja, nie awaria. 01.12.2026 FotMob postawił Cloudflare
     # Turnstile (401/403) — flagę zgaszono, a alarm wyjący codziennie o tym samym
     # zagłuszałby resztę. Flaga musi być spójna w API i obu jobach (docstring

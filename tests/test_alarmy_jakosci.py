@@ -36,9 +36,9 @@ class _Conn:
     """Atrapa: odpowiedz wybierana po fragmencie SQL."""
 
     def __init__(self, oceny_24h=None, oceny_72h=None, clv=None):
-        self.oceny_24h = {"z_dcmle": 16, "z_kursy": 30,
-                          **(oceny_24h or {"n": 40, "pois": 16, "pois_lambda": 16})}
-        self.oceny_72h = oceny_72h or {"n": 120, "tn": 9}
+        self.oceny_24h = oceny_24h or {"n": 40, "pois": 16, "pois_lambda": 16}
+        self.oceny_72h = {"pois": 16, "z_dcmle": 16, "z_kursy": 30,
+                          **(oceny_72h or {"n": 120, "tn": 9})}
         self.clv = clv or {"mapowalne": 30, "z_clv": 6}
         self.zapytania: list[tuple[str, tuple]] = []
 
@@ -173,11 +173,11 @@ def test_pipeline_health_wola_kontrole_jakosci():
 
 def test_martwy_cien_alarmuje_z_nazwa():
     powody, _ = aj.sprawdz_jakosc(_Conn(
-        oceny_24h={"n": 40, "pois": 16, "pois_lambda": 16, "z_dcmle": 0}))
+        oceny_72h={"n": 120, "tn": 9, "z_dcmle": 0}))
     assert any("DC-MLE" in p and "kursy" not in p for p in powody), powody
 
 
 def test_cien_przy_malej_liczbie_poissona_milczy():
     powody, _ = aj.sprawdz_jakosc(_Conn(
-        oceny_24h={"n": 40, "pois": 9, "pois_lambda": 9, "z_dcmle": 0, "z_kursy": 0}))
+        oceny_72h={"n": 40, "tn": 9, "pois": 9, "z_dcmle": 0, "z_kursy": 0}))
     assert not any("cień" in p for p in powody)
