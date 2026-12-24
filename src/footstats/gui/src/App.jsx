@@ -54,14 +54,9 @@ const App = () => {
     ...(isAdmin ? [{ key: 'admin', label: 'Panel', icon: <ShieldCheck size={20} /> }] : []),
   ];
 
-  // Authentication logout
-  const handleLogout = () => {
-    localStorage.removeItem('fs_token');
-    localStorage.removeItem('fs_user');
-    tokenRef.current = null;
-    setToken(null);
-    setUser('Użytkownik');
-    // Bez tego następna osoba na tym samym urządzeniu widziała saldo i kupony poprzedniej.
+  // Bez tego następna osoba na tym samym urządzeniu widziała saldo i kupony poprzedniej.
+  // Także przy logowaniu: z linku resetu wchodzi się na konto bez wylogowania poprzedniego.
+  const wyczyscDaneUzytkownika = () => {
     setStatus(null);
     setCoupons([]);
     setHistory([]);
@@ -72,9 +67,20 @@ const App = () => {
     setView('dashboard');
   };
 
+  // Authentication logout
+  const handleLogout = () => {
+    localStorage.removeItem('fs_token');
+    localStorage.removeItem('fs_user');
+    tokenRef.current = null;
+    setToken(null);
+    setUser('Użytkownik');
+    wyczyscDaneUzytkownika();
+  };
+
   const handleLogin = (nowyToken) => {
     localStorage.setItem('fs_token', nowyToken);
     tokenRef.current = nowyToken;
+    wyczyscDaneUzytkownika();
     setLoading(true);
     setToken(nowyToken);
   };
@@ -103,8 +109,12 @@ const App = () => {
       headers
     });
 
+    // Sesja zmieniła się w trakcie zapytania. Bez tego odpowiedź na zmianę hasła (z nowym
+    // tokenem) przychodząca po wylogowaniu logowałaby z powrotem.
+    if (tokenRef.current !== token) throw new Error("Sesja została zmieniona.");
+
     if (response.status === 401) {
-      if (tokenRef.current === token) handleLogout();
+      handleLogout();
       throw new Error("Sesja wygasła. Zaloguj się ponownie.");
     }
 
@@ -161,9 +171,11 @@ const App = () => {
 
   useEffect(() => {
     if (!token) { setNeedsBirth(false); return; }
+    let alive = true;
     apiFetch('/auth/me')
-      .then(me => setNeedsBirth(!me.birth_ym))
-      .catch(() => setNeedsBirth(false));
+      .then(me => { if (alive) setNeedsBirth(!me.birth_ym); })
+      .catch(() => { if (alive) setNeedsBirth(false); });
+    return () => { alive = false; };
   }, [token]);
 
   // Link resetu hasła (z maila) musi dotrzeć do LoginView nawet gdy w localStorage jest

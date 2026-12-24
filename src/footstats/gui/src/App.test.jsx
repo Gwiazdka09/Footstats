@@ -120,6 +120,51 @@ describe('sesja', () => {
     expect(screen.getByText(/Witaj,/)).toBeInTheDocument();
   });
 
+  it('zmiana hasla dokonczona po wylogowaniu nie loguje z powrotem', async () => {
+    let dokoncz;
+    global.fetch = vi.fn((url) => (
+      url.endsWith('/auth/change-password')
+        ? new Promise((ok) => { dokoncz = () => ok(odpowiedz({ access_token: token(9) })); })
+        : Promise.resolve(zDanymi(url))
+    ));
+    const { container } = render(<App />);
+    await screen.findByText(/Witaj,/);
+    fireEvent.click(screen.getAllByText('Ustawienia')[0]);
+    await screen.findByText('Ustawienia konta');
+    container.querySelectorAll('input[type="password"]').forEach((pole) => (
+      fireEvent.change(pole, { target: { value: 'dlugie-haslo-1' } })
+    ));
+    fireEvent.click(screen.getByRole('button', { name: 'Zmień hasło' }));
+    await waitFor(() => expect(dokoncz).toBeTypeOf('function'));
+    fireEvent.click(screen.getAllByText(/Wyloguj się/)[0]);
+    dokoncz();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(localStorage.getItem('fs_token')).toBeNull();
+    expect(container.querySelector('#pole-login')).toBeInTheDocument();
+  });
+
+  it('logowanie z linku resetu czysci dane poprzedniej osoby', async () => {
+    window.history.replaceState({}, '', '/reset-password?token=abc');
+    global.fetch = vi.fn((url, opcje) => {
+      if (url.endsWith('/auth/login')) return Promise.resolve(odpowiedz({ access_token: token(2) }));
+      if (url.endsWith('/auth/reset-password')) return Promise.resolve(odpowiedz({}));
+      if (opcje?.headers?.Authorization === `Bearer ${token(2)}`) return Promise.reject(new TypeError('siec'));
+      return Promise.resolve(url.endsWith('/status') ? odpowiedz({ bankroll: 98765, stats: {} }) : zDanymi(url));
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { container } = render(<App />);
+    await new Promise((r) => setTimeout(r, 20));
+    const wpisz = (sel, value) => fireEvent.change(container.querySelector(sel), { target: { value } });
+    wpisz('input[type="password"]', 'nowe-haslo-1');
+    fireEvent.submit(container.querySelector('form'));
+    await screen.findByText(/Hasło zmienione/);
+    wpisz('#pole-login', 'ola');
+    wpisz('input[type="password"]', 'nowe-haslo-1');
+    fireEvent.submit(container.querySelector('form'));
+    expect(await screen.findByText(/Nie udało się pobrać danych/)).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/98\D?765/);
+  });
+
   it('204 bez tresci (dezaktywacja konta) nie jest bledem', async () => {
     localStorage.setItem('fs_token', `a.${btoa(JSON.stringify({ adm: true }))}.c`);
     const jan = { id: 7, username: 'jan-testowy', is_active: true, is_admin: false };
