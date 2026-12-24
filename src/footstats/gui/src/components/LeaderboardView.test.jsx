@@ -45,3 +45,36 @@ describe('LeaderboardView', () => {
     expect(screen.getByText(/Nie udało się pobrać listy świeżo udostępnionych/)).toBeInTheDocument();
   });
 });
+
+describe('LeaderboardView: kupony i wyscigi', () => {
+  const lider = (username) => ({ username, win_rate: 50, roi: 1, profit_pln: 1, wins: 1, total: 2 });
+  const kupon = (id) => ({ id, status: 'ACTIVE', kupon_type: 'manual', created_at: '2026-12-20T10:00:00Z', legs: [] });
+
+  it('blad rankingu to blad, a nie pusta lista', async () => {
+    const apiFetch = vi.fn((s) => (
+      s.startsWith('/leaderboard?') ? Promise.reject(new Error('boom')) : Promise.resolve(s === '/auth/me' ? {} : [])
+    ));
+    render(<LeaderboardView apiFetch={apiFetch} />);
+    expect(await screen.findByText(/Nie udało się pobrać rankingu/)).toBeInTheDocument();
+    expect(screen.queryByText(/Nikt nie jest jeszcze/)).not.toBeInTheDocument();
+  });
+
+  it('spozniona odpowiedz nie podmienia kuponow, a cudzy kupon jest tylko do odczytu', async () => {
+    let oddajA;
+    const apiFetch = vi.fn((s) => {
+      if (s.startsWith('/leaderboard?')) return Promise.resolve([lider('ala'), lider('bob')]);
+      if (s === '/leaderboard/ala/coupons') return new Promise((ok) => { oddajA = ok; });
+      if (s === '/leaderboard/bob/coupons') return Promise.resolve([kupon(222)]);
+      return Promise.resolve(s === '/auth/me' ? {} : []);
+    });
+    render(<LeaderboardView apiFetch={apiFetch} />);
+    fireEvent.click(await screen.findByText('ala'));
+    fireEvent.click(screen.getByText('bob'));
+    await screen.findByText(/Kupon #222/);
+    oddajA([kupon(111)]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText(/Kupon #111/)).not.toBeInTheDocument();
+    expect(screen.queryByText('WYGRANY')).not.toBeInTheDocument();
+    expect(screen.queryByTitle(/Udostępnij/)).not.toBeInTheDocument();
+  });
+});

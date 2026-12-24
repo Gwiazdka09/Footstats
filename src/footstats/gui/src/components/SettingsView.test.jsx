@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import SettingsView from './SettingsView';
 
 describe('SettingsView', () => {
@@ -19,5 +19,22 @@ describe('SettingsView', () => {
     expect(container.textContent).not.toMatch(/undefined|NaN/);
     expect(screen.getByText('ROI').nextElementSibling).toHaveTextContent('—');
     expect(screen.getByText('Balans').nextElementSibling).toHaveTextContent('—');
+  });
+});
+
+describe('zmiana hasla', () => {
+  it('podmienia token, bo backend uniewaznia stary', async () => {
+    const apiFetch = vi.fn((s) => Promise.resolve(
+      s === '/auth/change-password' ? { ok: true, access_token: 'nowy' } : { username: 'jan', email: 'j@x.pl' }
+    ));
+    const onAccountUpdate = vi.fn();
+    const { container } = render(<SettingsView status={{ bankroll: 1 }} apiFetch={apiFetch} user="jan" onLogout={vi.fn()} onAccountUpdate={onAccountUpdate} />);
+    await screen.findByText('j@x.pl');
+    container.querySelectorAll('input[type="password"]').forEach((pole) => (
+      fireEvent.change(pole, { target: { value: 'dlugie-haslo-1' } })
+    ));
+    fireEvent.click(screen.getByRole('button', { name: /mień hasło/ }));
+    await screen.findByText('Hasło zmienione!');
+    expect(onAccountUpdate).toHaveBeenCalledWith({ access_token: 'nowy', username: 'jan' });
   });
 });

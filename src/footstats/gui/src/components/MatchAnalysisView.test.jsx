@@ -18,7 +18,7 @@ const apiFetchZ = (opis) => vi.fn((endpoint) => {
   if (endpoint === '/admin/opis-meczu') {
     return Promise.resolve({
       karta: {
-        poisson: { p1: 59.3, px: 24.6, p2: 16.1, over25: 44.8, btts: 43.8 },
+        poisson: { p1: 59.3, px: 24.6, p2: 0.8, over25: 44.8, btts: 43.8 },
         bzzoiro: null,
         rynek: { p1: 55.0, px: 25.0, p2: 20.0 },
       },
@@ -42,6 +42,8 @@ describe('Analizy meczów — opis tylko dla admina', () => {
     fireEvent.click(await screen.findByRole('button', { name: /opis \(admin\)/i }));
     expect(await screen.findByText('Arsenal faworytem wg Poissona.')).toBeInTheDocument();
     expect(screen.getByText('59.3%')).toBeInTheDocument();
+    // 0,8% szansy outsidera to 0,8%, nie 80% (karta jest zawsze w procentach)
+    expect(screen.getByText('0.8%')).toBeInTheDocument();
     const [, opcje] = api.mock.calls.find(([e]) => e === '/admin/opis-meczu');
     expect(JSON.parse(opcje.body)).toMatchObject({ home: 'Arsenal', away: 'Chelsea' });
   });

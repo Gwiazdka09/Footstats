@@ -7,11 +7,13 @@ const BetBuilderPanel = ({ apiFetch, match, onAddCombo }) => {
   const [selected, setSelected] = useState([]);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [blad, setBlad] = useState(false);
 
   useEffect(() => {
     let alive = true;
     const fetchMarkets = async () => {
       setLoading(true);
+      setBlad(false);
       try {
         const res = await apiFetch('/betbuilder/markets', {
           method: 'POST',
@@ -23,7 +25,9 @@ const BetBuilderPanel = ({ apiFetch, match, onAddCombo }) => {
           }),
         });
         if (alive) setData(res);
-      } catch { /* cichy fallback */ } finally {
+      } catch {
+        if (alive) setBlad(true);
+      } finally {
         if (alive) setLoading(false);
       }
     };
@@ -39,13 +43,18 @@ const BetBuilderPanel = ({ apiFetch, match, onAddCombo }) => {
   const comboSzansa = data?.combo_szansa ?? 0;
   const comboOdds = comboSzansa > 0 ? +(100 / comboSzansa).toFixed(2) : 0;
 
+  // Kurs i szansa pochodzą z OSTATNIEJ odpowiedzi: w trakcie przeliczania (albo po błędzie)
+  // dotyczą poprzedniego zestawu, więc do kuponu trafiłby zły kurs.
+  const aktualne = !loading && !blad;
+  const moznaDodac = aktualne && comboOdds >= 1.01;
+
   return (
     <div className="mt-5 pt-5 border-t border-white/5">
       <div className="flex items-center justify-between mb-3">
         <span className="text-xs font-bold uppercase tracking-widest text-[var(--accent-secondary)]">
           🎰 BetBuilder (combo z tego meczu)
         </span>
-        {selected.length > 0 && (
+        {selected.length > 0 && aktualne && (
           <span className="text-xs text-[var(--text-muted)]">
             Szansa combo: <span className="text-[var(--accent-primary)] font-bold">{comboSzansa}%</span> · kurs ~{comboOdds}
           </span>
@@ -77,13 +86,19 @@ const BetBuilderPanel = ({ apiFetch, match, onAddCombo }) => {
       {selected.length >= 2 && (
         <button
           onClick={() => onAddCombo(match, selected, comboSzansa, comboOdds)}
-          className="btn-primary mt-4 px-5 py-2.5 text-sm"
+          disabled={!moznaDodac}
+          className="btn-primary mt-4 px-5 py-2.5 text-sm disabled:opacity-50"
         >
           Dodaj combo do kuponu ({selected.length} zdarzeń)
         </button>
       )}
       {selected.length === 1 && (
         <p className="mt-3 text-xs text-[var(--text-muted)]">Wybierz min. 2 zdarzenia aby zbudować BetBuilder.</p>
+      )}
+      {blad && (
+        <p role="alert" className="mt-2 text-xs" style={{ color: 'var(--accent-secondary)' }}>
+          Nie udało się przeliczyć zestawu — zmień wybór albo otwórz panel ponownie.
+        </p>
       )}
       {loading && <p className="mt-2 text-xs text-slate-600">Przeliczanie reguł…</p>}
     </div>

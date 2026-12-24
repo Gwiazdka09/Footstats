@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   LayoutDashboard, History, Settings, Menu, PlusCircle, LogOut, ChevronLeft, ChevronRight, ShieldCheck, Trophy, Swords, X, BarChart3, CalendarDays
 } from 'lucide-react';
@@ -20,6 +20,9 @@ import BirthPrompt from './components/BirthPrompt';
 
 const App = () => {
   const [token, setToken] = useState(localStorage.getItem('fs_token'));
+  // Token bieżącej sesji. Odpowiedź na zapytanie wysłane ze starym tokenem (wylogowanie,
+  // zmiana hasła) nie może ani wylogować nowej sesji, ani wpisać jej cudzych danych.
+  const tokenRef = useRef(token);
   const [user, setUser] = useState(localStorage.getItem('fs_user') || 'Użytkownik');
   const [status, setStatus] = useState(null);
   const [coupons, setCoupons] = useState([]);
@@ -55,14 +58,32 @@ const App = () => {
   const handleLogout = () => {
     localStorage.removeItem('fs_token');
     localStorage.removeItem('fs_user');
+    tokenRef.current = null;
     setToken(null);
     setUser('Użytkownik');
+    // Bez tego następna osoba na tym samym urządzeniu widziała saldo i kupony poprzedniej.
+    setStatus(null);
+    setCoupons([]);
+    setHistory([]);
+    setConfig(null);
+    setCalibration(null);
+    setProposalToCopy(null);
+    setFetchError(false);
+    setView('dashboard');
   };
 
-  // Po zmianie nazwy użytkownika — nowy token (zawiera nowy login) + odśwież lokalny stan
+  const handleLogin = (nowyToken) => {
+    localStorage.setItem('fs_token', nowyToken);
+    tokenRef.current = nowyToken;
+    setLoading(true);
+    setToken(nowyToken);
+  };
+
+  // Po zmianie nazwy albo hasła — backend unieważnia stary token i oddaje nowy
   const handleAccountUpdate = ({ access_token, username }) => {
     localStorage.setItem('fs_token', access_token);
     localStorage.setItem('fs_user', username);
+    tokenRef.current = access_token;
     setToken(access_token);
     setUser(username);
   };
@@ -83,7 +104,7 @@ const App = () => {
     });
 
     if (response.status === 401) {
-      handleLogout();
+      if (tokenRef.current === token) handleLogout();
       throw new Error("Sesja wygasła. Zaloguj się ponownie.");
     }
 
@@ -96,6 +117,8 @@ const App = () => {
       throw new Error(detail || "Coś poszło nie tak");
     }
 
+    // 204 (np. dezaktywacja konta) nie ma ciała — `json()` rzuciłoby błędem mimo sukcesu.
+    if (response.status === 204) return null;
     return response.json();
   };
 
@@ -110,6 +133,7 @@ const App = () => {
         apiFetch('/calibration').catch(() => null),
       ]);
 
+      if (tokenRef.current !== token) return;
       setStatus(statusData);
       setCoupons(couponsData);
       setHistory(historyData);
@@ -117,10 +141,11 @@ const App = () => {
       setCalibration(calibrationData);
       setFetchError(false);
     } catch (error) {
+      if (tokenRef.current !== token) return;
       console.error("Błąd podczas pobierania danych:", error);
       setFetchError(true);
     } finally {
-      setLoading(false);
+      if (tokenRef.current === token) setLoading(false);
     }
   };
 
@@ -146,7 +171,7 @@ const App = () => {
   const isResetRoute = typeof window !== 'undefined' && window.location.pathname.includes('reset-password');
 
   if (!token || isResetRoute) {
-    return <LoginView setToken={(t) => { localStorage.setItem('fs_token', t); setToken(t); }} setUser={(u) => { localStorage.setItem('fs_user', u); setUser(u); }} />;
+    return <LoginView setToken={handleLogin} setUser={(u) => { localStorage.setItem('fs_user', u); setUser(u); }} />;
   }
 
   if (loading) return (
