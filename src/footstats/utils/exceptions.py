@@ -7,11 +7,6 @@ oraz `except logging.BladBudzetu` działają — to ten sam obiekt klasy).
 """
 
 
-class BladPolaczenia(Exception):
-    """Rzucany gdy HTTP request calkowicie sie nie powiodl."""
-    pass
-
-
 class BladBudzetu(Exception):
     """Rzucany gdy dzienny budzet API-Football < AF_BLOCK_THRESHOLD."""
     pass

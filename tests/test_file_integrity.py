@@ -13,7 +13,6 @@ _FILES = [
     ("core/ensemble_optimizer.py",            60),
     ("scrapers/bzzoiro.py",                   80),
     ("scrapers/results_updater.py",          200),
-    ("scrapers/enriched.py",                 100),
     ("utils/telegram_notify.py",              30),
     ("db/migrations.py",                      50),
 ]

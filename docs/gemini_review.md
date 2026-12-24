@@ -2018,7 +2018,7 @@ Pliki nieprzeczytane: brak (w `data_fetcher.py` brak krytycznych błędów produ
 - Pewność: wysoka
 
 ### G-rdzen-1-6 · `utils/admin_user.resolve_admin_user_id`: cichy fallback na `user_id=1` bez weryfikacji `is_admin = TRUE`
-- Status: POTWIERDZONE–ODŁOŻONE — fallback `user_id=1` realny; fail-closed zmienia zachowanie joba przy awarii bazy → P-rdzen-1-3 z decyzją
+- Status: NAPRAWIONE — PR #175 (decyzja właściciela 24.12: brak konta przerywa przebieg)
 - Miejsce: src/footstats/utils/admin_user.py:24-51
 - Kod:
   ```python
