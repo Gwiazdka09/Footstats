@@ -39,6 +39,15 @@ def test_pomija_przyszlosc_stare_mecze_i_nieznane_ligi(baza, monkeypatch):
     assert hl.dolej_swieze(baza, DZIS) is baza
 
 
+def test_zmiana_pisowni_u_zrodla_nie_dubluje_meczu(baza, monkeypatch):
+    """Obraz zna klub jako „C”, źródło podaje już nową nazwę tego samego meczu."""
+    from footstats.data import rozszczepienia
+    monkeypatch.setattr(rozszczepienia, "wczytaj_mape",
+                        lambda: {("ENG-Premier League", "C"): "C Nowa"})
+    _podstaw(monkeypatch, _mecz("2026-12-14", "C Nowa", "D"))
+    assert hl.dolej_swieze(baza, DZIS) is baza
+
+
 def test_awaria_zrodla_zostawia_dataset(baza, monkeypatch, caplog):
     _podstaw(monkeypatch)
     assert hl.dolej_swieze(baza, DZIS) is baza

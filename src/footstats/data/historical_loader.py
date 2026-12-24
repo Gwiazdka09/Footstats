@@ -1125,8 +1125,12 @@ def dolej_swieze(df: pd.DataFrame, dzis: date | None = None) -> pd.DataFrame:
     koniec = pd.Timestamp(dzis or date.today())
     nowe = nowe[(nowe["date"] > granica) & (nowe["date"] <= koniec)]
 
+    # Ta sama pisownia po obu stronach porównania: nazwa zmieniona przez źródło po
+    # zbudowaniu obrazu dawała „nowy” mecz, który już jest w historii.
+    from footstats.data.rozszczepienia import scal_z_pliku
+    nowe = scal_z_pliku(nowe)
     klucz = ["league", "home", "away", "date"]
-    znane = set(df[klucz].itertuples(index=False, name=None))
+    znane = set(scal_z_pliku(df.loc[df["date"] > granica.min(), klucz]).itertuples(index=False, name=None))
     swieze = [k not in znane for k in nowe[klucz].itertuples(index=False, name=None)]
     nowe = nowe[swieze].drop_duplicates(klucz)
     if nowe.empty:
