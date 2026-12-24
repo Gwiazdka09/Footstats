@@ -22,7 +22,11 @@ zamiast operatora jsonb `?` i `= ANY(?)` zamiast `LIKE`.
 """
 from __future__ import annotations
 
+import logging
 import os
+from datetime import date
+
+logger = logging.getLogger(__name__)
 
 # Ta sama nazwa co `core.daily_phases.FLAGA_TEAM_NEWS` (pilnuje test). Nie importujemy
 # stamtąd, bo daily_phases ciągnie pół potoku do endpointu monitora.
@@ -45,6 +49,12 @@ MIN_OCEN_TEAM_NEWS = 30
 # CLV: 10 dni, żeby dociąganie zaległe (`core/clv_zalegle`, okno 7 dni) zdążyło.
 MIN_NOG_CLV = 20
 
+# Dataset w obrazie: odświeżenie robi co poniedziałek PR, który ktoś musi scalić.
+# 24.12.2026 leżał od 16.11 i Poisson liczył z historii kończącej się 08.11, bez
+# żadnego sygnału. Trzy tygodnie = dwa przegapione odświeżenia; w zbiorze są ligi
+# zimowe i letnie, więc przerwa jednych nie zatrzymuje daty.
+MAX_WIEK_DATASETU_DNI = 21
+
 
 def _liczba(wiersz, klucz: str) -> int:
     """Wartość z wiersza jako int; brak klucza albo NULL = 0.
@@ -62,6 +72,35 @@ def _typy_z_kursem_zamkniecia() -> list[str]:
     from footstats.scrapers.closing_odds import _TYP_NA_KURS
 
     return sorted(_TYP_NA_KURS)
+
+
+def wiek_datasetu_dni(dzis: date | None = None) -> int | None:
+    """Ile dni ma najnowszy mecz w datasecie z obrazu; None = nie da się odczytać."""
+    import pandas as pd
+
+    from footstats.data.historical_loader import sciezka_pelnego
+
+    try:
+        ostatni = pd.to_datetime(pd.read_parquet(sciezka_pelnego(), columns=["date"])["date"]).max()
+    except (OSError, ImportError, KeyError, ValueError) as e:
+        logger.warning("Nie da się odczytać wieku datasetu: %s", e)
+        return None
+    if pd.isna(ostatni):
+        return None
+    return ((dzis or date.today()) - ostatni.date()).days
+
+
+def sprawdz_wiek_datasetu() -> tuple[list[str], int | None]:
+    """Alarm, gdy historia meczów w obrazie jest stara albo nieczytelna."""
+    wiek = wiek_datasetu_dni()
+    if wiek is None:
+        return ["dataset meczów w obrazie jest pusty albo nieczytelny — Poisson nie ma historii"], None
+    if wiek > MAX_WIEK_DATASETU_DNI:
+        return [
+            f"dataset meczów kończy się {wiek} dni temu (próg {MAX_WIEK_DATASETU_DNI})"
+            " — scal PR z odświeżeniem danych i przebuduj obraz"
+        ], wiek
+    return [], wiek
 
 
 def sprawdz_jakosc(conn) -> tuple[list[str], dict]:

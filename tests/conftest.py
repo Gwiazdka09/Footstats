@@ -314,3 +314,10 @@ def _espn_bez_sieci(request, monkeypatch):
     from footstats.scrapers.sources.espn_source import EspnSource
 
     monkeypatch.setattr(EspnSource, "_zdarzenia", lambda self, dzien: [])
+
+
+@pytest.fixture(autouse=True)
+def _swiezy_dataset(monkeypatch):
+    """Wiek datasetu zależy od dnia uruchomienia — testy monitora padałyby z kalendarza."""
+    monkeypatch.setattr("footstats.core.alarmy_jakosci.wiek_datasetu_dni",
+                        lambda dzis=None: 1)
