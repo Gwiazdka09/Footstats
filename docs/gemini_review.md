@@ -2183,6 +2183,14 @@ Pliki nieprzeczytane: brak (w `data_fetcher.py` brak krytycznych błędów produ
 - Koszt/ryzyko: mały — proste zmiany sygnatur i warunku SQL bez migracji bazy.
 
 
+## Tor predykcji — poprawki po weryfikacji (2026-12-24)
+
+| ID | Opis | Status |
+|---|---|---|
+| G-tor-4 | Indeks KROKU 4 trzymał `pred`/`odds` sprzed korekt kadr, sędziego i kontuzji | POTWIERDZONE, NAPRAWIONE w `fix/indeks-po-korektach` |
+| W4 | `roznica_modeli`: „Poisson” z typowanego wyniku, skala 0–1 przy progu 20, pole nie trafiało na nogi | POTWIERDZONE, NAPRAWIONE w `fix/indeks-po-korektach` |
+
+
 ## Tor predykcji — druga opinia (2026-12-24)
 
 | ID | Opis | Status |
@@ -2392,5 +2400,6 @@ Pliki nieprzeczytane: brak.
 - Pomysł: Zastąpić ręcznie utrzymywany słownik `TYP_MAP` i `typ.replace(".", "")` wywołaniem istniejącej funkcji `prob_modelu(typ, pred)` z `src/footstats/ai/analyzer_helpers.py:55` (przekazując słownik z `p_wygrana`, `p_remis`, `p_przegrana`, `btts`, `over25`, `under25`), która już obsługuje `1/X/2`, `1X/X2/12`, `BTTS`, `BTTS NIE`, `Over 2.5`/`Over2.5`/`Under 2.5`.
 - Zysk: Likwiduje kolejną rozjechaną kopię mapowania nazw rynków (źródło `G-cli-4`) i dodaje spójną obsługę wariantów zapisu (`Over 2.5`, `over2,5`, `BTTS NIE`); mierzalne testem parametrycznym wszystkich typów wypisywanych w pomocy `_analiza_kuponu`.
 - Koszt/ryzyko: mały — podmiana ~15 linii w jednej funkcji lokalnego CLI, bez wpływu na produkcję.
+
 
 

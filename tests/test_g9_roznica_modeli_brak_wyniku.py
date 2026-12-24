@@ -25,27 +25,21 @@ def test_brak_klucza_wyniku_nie_daje_roznicy():
     assert "roznica_modeli" not in k
 
 
-def test_pelny_wynik_liczy_roznice():
+def test_typowany_wynik_nie_udaje_poissona():
+    """Od 24.12 liczą się tylko prawdziwe ramiona; wynik Bzzoiro nie zastępuje λ."""
     k = _k(wynik_g=2, wynik_a=1)
     _oblicz_roznica_modeli([k])
-    assert isinstance(k["roznica_modeli"], float)
-
-
-def test_zero_goli_nie_staje_sie_jedynka():
-    zero = _k(wynik_g=0, wynik_a=0)
-    jeden = _k(wynik_g=1, wynik_a=1)
-    _oblicz_roznica_modeli([zero, jeden])
-    assert zero["roznica_modeli"] != jeden["roznica_modeli"]
+    assert "roznica_modeli" not in k
 
 
 def test_zbiorczy_log_licznika_pominietych(caplog):
-    wyniki = [_k(wynik_g=None, wynik_a=None), _k(wynik_g=None, wynik_a=None),
-              _k(wynik_g=1, wynik_a=0)]
+    pelny = _k(arm_poisson={"pw": 50.0, "pr": 30.0, "pp": 20.0},
+               arm_rynek={"pw": 40.0, "pr": 30.0, "pp": 30.0})
     with caplog.at_level(logging.INFO, logger=daily_phases.log.name):
-        _oblicz_roznica_modeli(wyniki)
-    wpisy = [r for r in caplog.records if "brak wyniku" in r.getMessage()]
+        _oblicz_roznica_modeli([_k(), _k(), pelny])
+    wpisy = [r for r in caplog.records if "bez kompletu ramion" in r.getMessage()]
     assert len(wpisy) == 1
-    assert "2" in wpisy[0].getMessage()
+    assert "2 z 3" in wpisy[0].getMessage()
 
 
 def test_konsument_decision_score_znosi_none_i_brak_klucza():
