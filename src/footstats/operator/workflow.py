@@ -32,8 +32,13 @@ LOG_FILE = PROJECT_ROOT / "data" / "logs" / "operator_agent.log"
 
 
 class OperatorWorkflow:
-    def __init__(self, user_id: int | None = None) -> None:
+    dry_run: bool = False  # domyslna wartosc takze dla obiektow z __new__
+
+    def __init__(self, user_id: int | None = None, dry_run: bool = False) -> None:
         self.user_id = user_id or resolve_admin_user_id()
+        # dry_run: bez Telegrama i bez zapisu recenzji do bazy (G-cli-2). Wczesniej
+        # --dry-run trafialo tylko do daily_agent, a operator i tak pisal i wysylal.
+        self.dry_run = dry_run
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
@@ -54,6 +59,9 @@ class OperatorWorkflow:
     # robil ostatnio", a nie log do wznawiania. Wznawianie nigdy nie powstalo.
 
     def _notify(self, text: str) -> None:
+        if self.dry_run:
+            log.info("[dry-run] Telegram pominiety: %s", text[:200])
+            return
         try:
             from footstats.utils.telegram_notify import send_message, telegram_dostepny
 
@@ -161,7 +169,7 @@ class OperatorWorkflow:
 
         rows = [dict(c) if hasattr(c, "keys") else c for c in coupons]
         reviews = review_coupons(rows, max_legs=max_legs)
-        if persist:
+        if persist and not self.dry_run:
             for item in reviews:
                 cid = item.get("coupon_id")
                 # Blad Groqa nie trafia do coupons.groq_reasoning (G-operator-5).
