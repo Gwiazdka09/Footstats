@@ -74,6 +74,7 @@ WYNIKI = [  # (nazwa z Bzzoiro, nazwa z FlashScore) — odczytane ze strony 24.1
     ("Asteras Aktor", "Asteras Tripolis"),
     ("Celta Fortuna", "Celta Vigo B"),
     ("Fath Union Sport", "FUS Rabat"),
+    ("Raja Club Athletic", "Raja Casablanca"),
     ("Difaâ Hassani El-Jadidi", "Difaa El Jadidi"),
     ("Wydad Sportive Témara", "Widad Temara"),
     ("Maghreb Fes", "Maghreb Fez"),
@@ -92,6 +93,8 @@ ROZNE_KLUBY = [
     ("Stade Rennais", "TA Rennes"),
     ("Celta Fortuna", "Celta Vigo"),
     ("Wydad Sportive Témara", "Wydad Casablanca"),
+    ("Raja Club Athletic", "Wydad AC"),
+    ("Raja Club Athletic", "Raja Beni Mellal"),
     ("Nottingham Forest", "Nottingham U21"),
     ("Asteras Aktor", "Asteras Tripolis B"),
 ]
