@@ -2462,3 +2462,5 @@ Przejrzane 13 używanych skryptów; jednorazowe pomiary i `archive/` pominięte.
 | G-alarm-1 | Liga z wieloma nierozpoznanymi klubami wypada z alarmu | NAPRAWIONE — PR #181, lista lig z datasetu |
 | G-alarm-2 | Stara ocena maskuje świeżą regresję | NAPRAWIONE — PR #181, dwie ostatnie oceny klubu |
 | G-alarm-3 | Puste nazwy lig i puchary dają stały alarm | NAPRAWIONE — PR #181, lista lig z datasetu |
+| G-szum-1 | Każdy błąd importu embeddingów uznany za celowe wyłączenie | NAPRAWIONE — PR #183 |
+| G-szum-2 | Odmowa TheSportsDB odcina też zapisane dni | NAPRAWIONE — PR #183 |

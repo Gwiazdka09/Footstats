@@ -127,9 +127,11 @@ def _zapisz_feedback(match_id: int, prediction_details: dict, reason: str) -> No
         from footstats.ai.rag_embeddings import EmbeddingStore
         store = EmbeddingStore()
         store.upsert(feedback_id, reason)
-    except ImportError as e:
-        _zglos_brak_embeddingow(str(e))
-    except (OSError, ValueError, TypeError, RuntimeError) as e:
+    except (ImportError, OSError, ValueError, TypeError, RuntimeError) as e:
+        # Tylko brak TEJ biblioteki jest zamierzony; inny błąd importu to awaria.
+        if isinstance(e, ModuleNotFoundError) and e.name == "sentence_transformers":
+            _zglos_brak_embeddingow(str(e))
+            return
         log.warning("[RAG] Auto-embed nieudany dla feedback_id=%s: %s — "
                     "wniosek zapisany, ale nie trafi do wyszukiwania semantycznego",
                     feedback_id, e)

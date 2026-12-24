@@ -74,8 +74,6 @@ class TheSportsDBSource:
         Pobiera mecze piłkarskie danego dnia (YYYY-MM-DD) i mapuje na MatchData.
         Graceful: błąd sieci/parsowania/limit -> [].
         """
-        if time.monotonic() < _odmowa_do.get(self._api_key, 0.0):
-            return []
         try:
             dane = self._pobierz_json(date)
             if not dane:
@@ -107,6 +105,9 @@ class TheSportsDBSource:
             wiek = time.time() - cache_path.stat().st_mtime
             if wiek < CACHE_TTL_SEKUNDY:
                 return json.loads(cache_path.read_text(encoding="utf-8", errors="ignore"))
+
+        if time.monotonic() < _odmowa_do.get(self._api_key, 0.0):
+            return None  # dopiero po cache: zapisane dni zostają dostępne
 
         url = f"{_BASE_URL}/{self._api_key}/eventsday.php"
         resp = requests.get(url, params={"d": date[:10], "s": "Soccer"}, timeout=12)

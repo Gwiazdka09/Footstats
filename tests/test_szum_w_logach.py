@@ -52,14 +52,43 @@ def test_chwilowa_awaria_nie_wylacza_zrodla(siec):
     assert siec["wywolania"] == 2
 
 
-def test_brak_biblioteki_embeddingow_zglaszany_raz_bez_ostrzezenia(monkeypatch, caplog):
+def test_odmowa_nie_odcina_zapisanych_dni(siec, tmp_path):
+    (tmp_path / "2026-12-22.json").write_text(
+        '{"events": [{"strHomeTeam": "Morocco", "strAwayTeam": "Haiti", "intHomeScore": "4",'
+        ' "intAwayScore": "2", "strStatus": "FT"}]}', encoding="utf-8")
+    zrodlo = tsdb.TheSportsDBSource()
+    assert zrodlo.fetch("2026-12-24") == []
+    assert len(zrodlo.fetch("2026-12-22")) == 1
+
+
+@pytest.fixture
+def zapis_wniosku(monkeypatch, caplog):
+    """Zapisuje trzy wnioski przy podanym błędzie importu, zwraca wpisy [RAG]."""
     conn = MagicMock()
     conn.__enter__.return_value.execute.return_value.fetchone.return_value = {"id": 1}
     monkeypatch.setattr("footstats.utils.db.connect", lambda: conn)
-    monkeypatch.setitem(sys.modules, "footstats.ai.rag_embeddings", None)  # ImportError
     pma._zglos_brak_embeddingow.cache_clear()
-    with caplog.at_level(logging.INFO):
-        for i in range(3):
-            pma._zapisz_feedback(i, {}, "powod")
-    wpisy = [r for r in caplog.records if "[RAG]" in r.message]
+
+    def _uruchom(blad: Exception) -> list[logging.LogRecord]:
+        atrapa = MagicMock()
+        atrapa.EmbeddingStore.return_value.upsert.side_effect = blad
+        monkeypatch.setitem(sys.modules, "footstats.ai.rag_embeddings", atrapa)
+        with caplog.at_level(logging.INFO):
+            for i in range(3):
+                pma._zapisz_feedback(i, {}, "powod")
+        return [r for r in caplog.records if "[RAG]" in r.message]
+
+    return _uruchom
+
+
+def test_brak_biblioteki_embeddingow_zglaszany_raz_bez_ostrzezenia(zapis_wniosku):
+    wpisy = zapis_wniosku(ModuleNotFoundError("brak", name="sentence_transformers"))
     assert len(wpisy) == 1 and wpisy[0].levelno == logging.INFO
+
+
+@pytest.mark.parametrize("blad", [
+    ModuleNotFoundError("brak", name="numpy"), ImportError("cannot import name"),
+])
+def test_inny_blad_importu_dalej_ostrzega(zapis_wniosku, blad):
+    wpisy = zapis_wniosku(blad)
+    assert len(wpisy) == 3 and all(r.levelno == logging.WARNING for r in wpisy)
