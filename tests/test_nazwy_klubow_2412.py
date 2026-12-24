@@ -84,6 +84,12 @@ ROZNE_KLUBY = [
     ("Nottingham Forest", "Notts County"),
     ("Real Racing Club", "Racing Club"),
     ("Standard Liège", "RFC Liege"),
+    ("Standard Liège", "Standard Femina"),
+    ("Standard Liège", "Standard Sumgayit"),
+    ("Real Racing Club", "Real Santander"),
+    ("POT Iraklis", "Iraklis Thermaikou"),
+    ("POT Iraklis", "Iraklis Yerolakkou"),
+    ("Stade Rennais", "TA Rennes"),
     ("Celta Fortuna", "Celta Vigo"),
     ("Wydad Sportive Témara", "Wydad Casablanca"),
     ("Nottingham Forest", "Nottingham U21"),
@@ -100,6 +106,10 @@ def ramka() -> pd.DataFrame:
 @pytest.mark.parametrize("zrodlo, historia", HISTORIA)
 def test_nazwa_trafia_w_historie(ramka, zrodlo, historia):
     assert _kanoniczne_nazwy(ramka, zrodlo, zrodlo)[0] == historia
+
+
+def test_san_luis_spoza_meksyku_nie_dostaje_cudzej_historii(ramka):
+    assert _kanoniczne_nazwy(ramka, "San Luis", "San Luis")[0] == "San Luis"
 
 
 def test_wisla_plock_zostaje_osobnym_klubem(ramka):

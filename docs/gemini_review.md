@@ -2448,3 +2448,13 @@ Przejrzane 13 używanych skryptów; jednorazowe pomiary i `archive/` pominięte.
 | G-noc-6 | Brak konta przerywa także `--dry-run` | NAPRAWIONE — PR #175 |
 | G-noc-7 | `_zapisz_kupon_do_db` nie łapie `BrakKontaAdmina` | NAPRAWIONE — PR #175 |
 | G-noc-8 | Preflight nie sprawdza praw admina | NAPRAWIONE — PR #175 |
+
+### Recenzja poprawek i aliasów (24.12)
+
+| Id | Uwaga | Status |
+|---|---|---|
+| G-draft-1 | Blokada pamięci podręcznej nie obejmuje usuwania | NAPRAWIONE — PR #177 |
+| G-draft-2, 4 | Operator pyta o konto przed preflightem | NAPRAWIONE — PR #175 |
+| G-draft-3 | Zbyt szerokie `except` przy zapisie kuponu | NAPRAWIONE — PR #175 |
+| G-nazwy-1 | „San Luis” z innego kraju dostaje historię z Meksyku | NAPRAWIONE — PR #178 |
+| G-nazwy-2..6 | Aliasy na jedno słowo łapią inne kluby i omijają kontrolę świeżości | NAPRAWIONE — PR #178, cel to pełna nazwa |
