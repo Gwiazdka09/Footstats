@@ -500,3 +500,14 @@ def test_okno_zaleglosci_ma_obie_granice(srodowisko):
     assert zapytanie.count("match_date") >= 2, (
         f"okno zaleglosci ma tylko jedna granice: {zapytanie}"
     )
+
+
+def test_alarm_escapuje_nazwy_z_zewnatrz(monkeypatch):
+    """Surowe `<` lub `&` w nazwie klubu = HTTP 400 z Telegrama i zgubiony alarm."""
+    from footstats.api.routes import status
+
+    wyslane: list[str] = []
+    monkeypatch.setattr("footstats.utils.telegram_notify._send",
+                        lambda tekst, *a, **k: wyslane.append(tekst) or True)
+    assert status._wyslij_alarm(["Brighton & Hove <b>Albion"], 2.0, 0)
+    assert "Brighton &amp; Hove &lt;b&gt;Albion" in wyslane[0]

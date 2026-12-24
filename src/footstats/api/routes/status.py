@@ -274,9 +274,9 @@ def pipeline_health(
 def _wyslij_alarm(powody: list[str], wiek_h: float | None, nierozliczone: int) -> bool:
     """Jedna wiadomość ze WSZYSTKIMI powodami — nie osobna na każdy."""
     try:
-        from footstats.utils.telegram_notify import _send
+        from footstats.utils.telegram_notify import _esc, _send
 
-        lista = "\n".join(f"• {p}" for p in powody)
+        lista = "\n".join(f"• {_esc(p)}" for p in powody)
         tekst = (
             "<b>⚠️ FootStats: pipeline nie produkuje</b>\n\n"
             f"{lista}\n\n"
