@@ -263,3 +263,67 @@ test out-of-sample n=481:
 wszystkich miarach, ale poza oknem replikacji zaniżanie spadło o połowę i korekta nie daje
 mierzalnego zysku. **Korekty λ nie proponujemy.** Następny pomiar: to samo `k` i ta sama
 reguła na oknie 2026-12-21 … 2027-01-31.
+
+
+## 2026-12-24 — ponowny przegląd toru predykcji: trzy pomiary
+
+Walk-forward tygodniowy, 39 lig, dwa rozłączne okresy oceniane osobno: ODKRYCIE
+2024-07-01…2025-06-30 i REPLIKACJA 2025-07-01…2026-12-17. Reguły zapisane przed
+liczeniem. Zysk = spadek log-loss na mecz (dodatni = lepiej).
+
+**A. Mnożniki λ, których walk-forward nigdy nie mierzył** (reguła: wyłączyć, gdy bez
+mnożnika 1X2 lepsze o ≥0,002 i z≥2,0 w OBU okresach, na meczach dotkniętych):
+
+| mnożnik | odkrycie 1X2 | replikacja 1X2 | werdykt |
+|---|---|---|---|
+| zemsta ×1,15 | +0,0129 (n=1524, z=5,14) | +0,0093 (n=2086, z=4,37) | **wyłączyć** |
+| patent ×1,10 | +0,0002 (z=0,10) | +0,0011 (z=0,56) | zostaje |
+| twierdza /1,10 | −0,0019 (z=−1,64) | −0,0017 (z=−1,64) | zostaje |
+| zmęczenie 0,85 | n=11 | n=14 | niemierzalne |
+
+Wyłączenie zemsty = `ZEMSTA_BONUS=1.0` na API i obu jobach, po końcu pomiaru wagi rynku.
+
+**B. DC-MLE (`core/dc_mle.py`) kontra classic + bayes** (reguła: 1X2 lepsze o ≥0,003,
+z≥2,5 w obu okresach; Over 2.5 nie gorsze; mieszanka z rynkiem 0,7/0,3 lepsza, z>0):
+
+| | odkrycie (n=11 917) | replikacja (n=16 828) |
+|---|---|---|
+| 1X2 vs classic + bayes | +0,0051 (z=3,34) | +0,0070 (z=5,42) |
+| Over 2.5 vs classic | +0,0102 (z=5,88) | +0,0090 (z=6,03) |
+| 0,7 kursy + 0,3 model, 1X2 | +0,0003 (z=0,64) | +0,0009 (z=2,39) |
+
+**Spełniona → cień:** zapis do `model_log.p_dcmle_*`, bez wpływu na predykcje.
+
+**C. Średnia ligi z 730 dni zamiast całej historii:** bez istotnej różnicy → bez zmian.
+
+**Ważne ograniczenie:** same kursy (log-loss 1,0038 / 1,0001) są lepsze od DC-MLE
+(1,0220 / 1,0211) i od KAŻDEJ mieszanki z nim, nawet 95/5 (z=−2,55 / −4,34).
+Lepszy model nie oznacza przewagi nad bukmacherem.
+
+**Ramię „rynku” na produkcji to ML Bzzoiro, nie kursy.** Wagę 0,70 strojono na kursach.
+Na rozliczonym `model_log` (kursy przedmeczowe, n=1127) produkcja jest gorsza od samych
+kursów: 1X2 0,0053 (z=2,06), Over 2.5 0,0070 (z=3,48). Od tej zmiany kursy konsensusu bez
+marży trafiają do `model_log.p_kursy_*`.
+
+**Reguła przełączenia `ENSEMBLE_RAMIE_RYNKU=kursy` — ustalona Z GÓRY (2026-12-24):**
+- Wiersze: `poisson-dc`, rozliczone, z kompletem `p_pois_*`, `p_rynek_*`, `p_kursy_*`;
+  jeden (najnowszy) wiersz na mecz; start = wdrożenie tej zmiany; pomiar jednorazowy przy n≥400.
+- Porównanie sparowane: 0,30·Poisson + 0,70·kursy kontra 0,30·Poisson + 0,70·Bzzoiro.
+- Akceptacja: log-loss 1X2 lepszy o ≥0,003 i z≥2,0 ORAZ Over 2.5 nie gorszy (z>−1,5).
+- Jedna zmiana naraz: zemsta, kursy i DC-MLE wchodzą osobno, co 1–2 tygodnie.
+
+## Świeżość wyników (pomiar 2026-12-24)
+
+Reguła zapisana przed pomiarem: dociąganie wyników warte wdrożenia, gdy 45 dni opóźnienia
+historii pogarsza LL 1X2 o co najmniej 0,001 przy z ≥ 2 w obu okresach osobno.
+
+| Model | Opóźnienie | 2024/25 | 07.2025–12.2026 |
+|---|---|---|---|
+| classic 1X2 | 14 dni | +0,0014 (z=2,84) | +0,0019 (z=4,60) |
+| classic 1X2 | 45 dni | +0,0049 (z=5,49) | +0,0050 (z=6,79) |
+| DC-MLE 1X2 | 14 dni | +0,0003 (z=0,45) | +0,0027 (z=4,92) |
+| DC-MLE 1X2 | 45 dni | +0,0041 (z=4,64) | +0,0068 (z=8,11) |
+
+39 lig, 12 405 i 17 729 meczów. Reguła spełniona, więc `quick_picks` dolewa na żywo mecze
+rozegrane po zbudowaniu obrazu (`dolej_swieze`, wyłącznik `DATASET_DOLEWKA=0`). Pomiary
+i backtesty dalej czytają sam plik. Zysk dotyczy ramienia Poissona sprzed mieszania z rynkiem.

@@ -1,4 +1,5 @@
 import pandas as pd
+from footstats.utils.betting import gole_90min_z_fdb
 from footstats.utils.cache import _cache_get, _cache_set
 from footstats.scrapers.base import _http_get
 from footstats.utils.console import console
@@ -99,10 +100,10 @@ class APIClient:
             return None
         mecze = []
         for m in dane.get("matches", []):
-            ft = m.get("score", {}).get("fullTime", {})
-            gg, ga = ft.get("home"), ft.get("away")
-            if gg is None or ga is None:
+            gole = gole_90min_z_fdb(m)
+            if gole is None:
                 continue
+            gg, ga = gole
             gosp = _s(m["homeTeam"].get("shortName") or m["homeTeam"].get("name"))
             gosc = _s(m["awayTeam"].get("shortName") or m["awayTeam"].get("name"))
             if gosp == "-" or gosc == "-":

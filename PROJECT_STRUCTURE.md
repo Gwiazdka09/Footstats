@@ -31,7 +31,6 @@ bot/
 │   ├── operator_agent.py       # Operator (nadzór)
 │   ├── betbuilder.py           # BetBuilder (Poisson gole, korelacja)
 │   ├── telegram_bot.py         # Wysyłka kuponów/raportów na Telegram
-│   ├── weekly_report.py        # Raport tygodniowy (ręczny)
 │   ├── ai/                     # LLM: Groq, RAG feedback loop, post-match
 │   ├── core/                   # Modele: Poisson, Dixon-Coles, Kelly, kalibracja, settlement, backtest
 │   ├── scrapers/               # Zbieranie danych: Bzzoiro API, Playwright, football-data, API-Football

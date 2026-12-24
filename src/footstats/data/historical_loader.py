@@ -245,16 +245,16 @@ def _przejsciowy(e: Exception) -> bool:
     return False
 
 
-def _get(url: str, timeout: int = 30) -> bytes | None:
-    for proba in range(len(_PRZERWY_PONOWIEN) + 1):
+def _get(url: str, timeout: int = 30,
+         proby: int = len(_PRZERWY_PONOWIEN) + 1) -> bytes | None:
+    for proba in range(proby):
         try:
             r = requests.get(url, timeout=timeout, headers={"User-Agent": "FootStats/3.0"})
             r.raise_for_status()
             return r.content
         except (requests.RequestException, OSError) as e:
-            if proba < len(_PRZERWY_PONOWIEN) and _przejsciowy(e):
-                log.info("Ponowienie %d/%d %s → %s", proba + 2,
-                         len(_PRZERWY_PONOWIEN) + 1, url, e)
+            if proba < proby - 1 and _przejsciowy(e):
+                log.info("Ponowienie %d/%d %s → %s", proba + 2, proby, url, e)
                 time.sleep(_PRZERWY_PONOWIEN[proba])
                 continue
             log.warning("HTTP error %s → %s", url, e)
@@ -383,9 +383,9 @@ def _wpisz_ostre_i_najlepsze(out: pd.DataFrame, df: pd.DataFrame,
         _wpisz_kursy(out, df, docelowe, [zrodlowe])
 
 
-def _download_fdco_season(league_code: str, season: str) -> pd.DataFrame | None:
+def _download_fdco_season(league_code: str, season: str, **siec: int) -> pd.DataFrame | None:
     url = f"{BASE_FDCO}/mmz4281/{season}/{league_code}.csv"
-    raw = _get(url)
+    raw = _get(url, **siec)
     if raw is None:
         return None
     try:
@@ -492,9 +492,9 @@ def download_fdco_seasons(
 
 # ─────────────────────────── FDCO new format ──────────────────────────────
 
-def _download_fdco_new(country_code: str) -> pd.DataFrame | None:
+def _download_fdco_new(country_code: str, **siec: int) -> pd.DataFrame | None:
     url = f"{BASE_FDCO}/new/{country_code}.csv"
-    raw = _get(url)
+    raw = _get(url, **siec)
     if raw is None:
         return None
     try:
@@ -1066,7 +1066,82 @@ def download_all(
     return df
 
 
-def load_cached(z_af: bool = True) -> pd.DataFrame:
+# ─────────────────────────── dolewka świeżych wyników ─────────────────────
+
+# Obraz niesie dataset z dnia przebudowy, a przebudowa czeka na merge PR-a
+# z cotygodniowym odświeżeniem. Pomiar 24.12 (39 lig, dwa okresy osobno):
+# 45 dni opóźnienia psuje LL 1X2 o 0,005 (z=5,5 i 6,8), 14 dni o 0,0014-0,0019.
+_DOLEWKA_TIMEOUT_S = 10
+_DOLEWKA_BUDZET_S = 60
+_DOLEWKA_WATKI = 6
+# Zakładka wstecz od ostatniego meczu ligi: źródło dopisuje wyniki z opóźnieniem,
+# więc mecz sprzed kilku dni mógł nie zdążyć do obrazu.
+_DOLEWKA_ZAKLADKA_DNI = 14
+
+
+def _pobierz_biezace(sezon: str) -> list[pd.DataFrame]:
+    """Pliki trwającego sezonu + `new/`, równolegle, bez zapisu na dysk.
+
+    Budżet czasu jest twardy: wolne źródło nie może zjeść limitu joba, więc po
+    `_DOLEWKA_BUDZET_S` bierzemy to, co zdążyło dojechać.
+    """
+    from concurrent.futures import ThreadPoolExecutor, wait
+
+    pula = ThreadPoolExecutor(max_workers=_DOLEWKA_WATKI)
+    siec = {"proby": 1, "timeout": _DOLEWKA_TIMEOUT_S}
+    try:
+        przyszle = [pula.submit(_download_fdco_season, lg, sezon, **siec) for lg in FDCO_LEAGUES]
+        przyszle += [pula.submit(_download_fdco_new, kraj, **siec) for kraj in FDCO_NEW_LEAGUES]
+        gotowe, spoznione = wait(przyszle, timeout=_DOLEWKA_BUDZET_S)
+    finally:
+        pula.shutdown(wait=False, cancel_futures=True)
+
+    ramki, bledy = [], len(spoznione)
+    for p in gotowe:
+        blad = p.exception()
+        ramka = None if blad else p.result()
+        if ramka is None or ramka.empty:
+            bledy += 1
+        else:
+            ramki.append(ramka)
+    if bledy:
+        log.warning("Dolewka wynikow: %d z %d plikow nie dojechalo", bledy, len(przyszle))
+    return ramki
+
+
+def dolej_swieze(df: pd.DataFrame, dzis: date | None = None) -> pd.DataFrame:
+    """Dataset + mecze rozegrane po jego zbudowaniu (tylko ligi, które już są w `df`).
+
+    Awaria źródła oddaje `df` bez zmian — starsza historia jest lepsza niż żadna.
+    """
+    ramki = _pobierz_biezace(kod_sezonu(dzis))
+    if not ramki:
+        log.warning("Dolewka wynikow: zrodlo nic nie oddalo — model liczy na danych z obrazu")
+        return df
+    nowe = _normalizuj_typy(pd.concat(ramki, ignore_index=True)).dropna(subset=["date"])
+    ostatni = nowe["league"].map(df.groupby("league")["date"].max())
+    granica = ostatni - pd.Timedelta(days=_DOLEWKA_ZAKLADKA_DNI)
+    # Wynik z przyszłości to błąd źródła, a dla modelu lookahead.
+    koniec = pd.Timestamp(dzis or date.today())
+    nowe = nowe[(nowe["date"] > granica) & (nowe["date"] <= koniec)]
+
+    # Ta sama pisownia po obu stronach porównania: nazwa zmieniona przez źródło po
+    # zbudowaniu obrazu dawała „nowy” mecz, który już jest w historii.
+    from footstats.data.rozszczepienia import scal_z_pliku
+    nowe = scal_z_pliku(nowe)
+    klucz = ["league", "home", "away", "date"]
+    znane = set(scal_z_pliku(df.loc[df["date"] > granica.min(), klucz]).itertuples(index=False, name=None))
+    swieze = [k not in znane for k in nowe[klucz].itertuples(index=False, name=None)]
+    nowe = nowe[swieze].drop_duplicates(klucz)
+    if nowe.empty:
+        log.info("Dolewka wynikow: dataset jest aktualny")
+        return df
+    log.info("Dolewka wynikow: +%d meczow, ostatni %s", len(nowe), nowe["date"].max().date())
+    return (pd.concat([df, nowe], ignore_index=True)
+            .sort_values("date", kind="stable").reset_index(drop=True))
+
+
+def load_cached(z_af: bool = True, swieze: bool = False) -> pd.DataFrame:
     """Wczytuje pełny dataset z dysku (bez pobierania), scalony ze statystykami AF.
 
     Statystyki meczowe z API-Football leżą w OSOBNYM pliku (`af_stats.parquet`),
@@ -1076,11 +1151,16 @@ def load_cached(z_af: bool = True) -> pd.DataFrame:
 
     `z_af=False` oddaje surowy parquet. Potrzebne wyłącznie do pomiaru A/B:
     oba ramiona muszą iść z TEGO SAMEGO pliku i różnić się dokładnie jedną rzeczą.
+
+    `swieze=True` dolewa z sieci mecze rozegrane po zbudowaniu pliku. Tylko dla
+    przebiegu na żywo — pomiary mają być powtarzalne, więc domyślnie wyłączone.
     """
     f = sciezka_pelnego()
     if not f.exists():
         raise FileNotFoundError(f"Brak cache. Uruchom najpierw download_all(). Szukałem w: {f}")
     df = _normalizuj_typy(pd.read_parquet(f))
+    if swieze:
+        df = dolej_swieze(df)
 
     # PRZED rozgałęzieniem na `z_af`: ujednolicenie pisowni nazw jest ortogonalne
     # do statystyk z API-Football, więc oba ramiona A/B muszą je dostać tak samo.

@@ -46,6 +46,13 @@ _MAPA_RAMION = (("pw", "home"), ("pr", "draw"), ("pp", "away"), ("bt", "bt"), ("
 _KOLUMNY_RAMION = tuple(
     f"{pref}_{suf}" for pref in ("p_pois", "p_rynek") for _, suf in _MAPA_RAMION
 ) + ("ensemble_w_rynek",)
+# Odmarzowione kursy konsensusu w chwili predykcji — trzecie ramie, na razie do
+# obserwacji. Bez BTTS: zrodlo podaje tylko cene "TAK" (patrz `prob_z_kursow`).
+_MAPA_KURSOW = (("pw", "home"), ("pr", "draw"), ("pp", "away"), ("o25", "o25"))
+_KOLUMNY_KURSOW = tuple(f"p_kursy_{suf}" for _, suf in _MAPA_KURSOW)
+# Model w cieniu (`core/dc_mle.py`) — porownywany z `p_pois_*` na tych samych meczach.
+_KOLUMNY_CIENIA = tuple(f"p_dcmle_{suf}" for _, suf in _MAPA_RAMION)
+_KOLUMNY_OBSERWACJI = _KOLUMNY_KURSOW + _KOLUMNY_CIENIA
 
 
 # Zapytanie sklejane raz, ze stałych list kolumn (nie z wejścia użytkownika).
@@ -56,17 +63,21 @@ _KOLUMNY_INSERT_MODEL_LOG = (
     "p_over_abs", "edge_absencje", "rynek_p_over",
     "absencje_udzial_home", "absencje_udzial_away",
     "absencje_pewne_home", "absencje_pewne_away",
-) + _KOLUMNY_RAMION
+) + _KOLUMNY_RAMION + _KOLUMNY_OBSERWACJI
 _SQL_INSERT_MODEL_LOG = f"INSERT INTO model_log ({', '.join(_KOLUMNY_INSERT_MODEL_LOG)}) VALUES ({', '.join('?' * len(_KOLUMNY_INSERT_MODEL_LOG))}) RETURNING id"  # nosec B608 # noqa: E501
 
 
 def _wartosci_ramion(kandydat: dict) -> tuple:
-    """Wartości kolumn ramion w kolejności `_KOLUMNY_RAMION`; brak ramienia/klucza → None."""
+    """Wartości kolumn ramion w kolejności `_KOLUMNY_RAMION + _KOLUMNY_OBSERWACJI`; brak ramienia/klucza → None."""
     wartosci: list = []
     for klucz in ("arm_poisson", "arm_rynek"):
         ramie = kandydat.get(klucz) or {}
         wartosci.extend(ramie.get(k) for k, _ in _MAPA_RAMION)
     wartosci.append(kandydat.get("ensemble_w_rynek"))
+    kursy = kandydat.get("arm_kursy") or {}
+    wartosci.extend(kursy.get(k) for k, _ in _MAPA_KURSOW)
+    cien = kandydat.get("arm_dcmle") or {}
+    wartosci.extend(cien.get(k) for k, _ in _MAPA_RAMION)
     return tuple(wartosci)
 
 
@@ -133,7 +144,13 @@ def init_kalibracja_log() -> None:
                 p_pois_bt    REAL, p_pois_o25   REAL,
                 p_rynek_home REAL, p_rynek_draw REAL, p_rynek_away REAL,
                 p_rynek_bt   REAL, p_rynek_o25  REAL,
-                ensemble_w_rynek REAL
+                ensemble_w_rynek REAL,
+                -- Kursy konsensusu bez marzy (skala %). NULL = brak kompletu kursow.
+                p_kursy_home REAL, p_kursy_draw REAL, p_kursy_away REAL,
+                p_kursy_o25  REAL,
+                -- Cien DC-MLE (skala %). NULL = brak historii pary w jednej lidze.
+                p_dcmle_home REAL, p_dcmle_draw REAL, p_dcmle_away REAL,
+                p_dcmle_bt   REAL, p_dcmle_o25  REAL
             );
             CREATE INDEX IF NOT EXISTS idx_model_log_mecz
                 ON model_log (team_home, team_away, match_date);
@@ -163,7 +180,7 @@ def init_kalibracja_log() -> None:
                 f"ALTER TABLE model_log ADD COLUMN IF NOT EXISTS {_kol} {_typ}"
             )
         # Ramiona ensemble (kontrfaktyczny dobor wagi rynku) — tabela zyje na prod.
-        for _kol in _KOLUMNY_RAMION:
+        for _kol in _KOLUMNY_RAMION + _KOLUMNY_OBSERWACJI:
             conn.execute(f"ALTER TABLE model_log ADD COLUMN IF NOT EXISTS {_kol} REAL")
 
 

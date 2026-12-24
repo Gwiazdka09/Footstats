@@ -422,6 +422,22 @@ def _znajdz_mecz(mecz_str: str, indeks: dict) -> dict | None:
     return najlepszy
 
 
+def _odswiez_indeks(indeks: dict, wyniki: list) -> None:
+    """Przepisuje do indeksu stan kandydatow PO korektach (kadry, sedzia, kontuzje).
+
+    Indeks powstaje w KROKU 1, a korekty tworza NOWE slowniki `pred` i `odds`
+    w kandydacie. Bez tego KROK 4 sprawdzal longshoty prawdopodobienstwem sprzed
+    korekt i odrzucal jako „brak kursu” mecze wycenione przez zrodlo zapasowe.
+    """
+    for w in wyniki:
+        wpis = indeks.get((_norm(w.get("gospodarz", "")), _norm(w.get("goscie", ""))))
+        if wpis is None:
+            continue
+        wpis["pred"] = w.get("pred") or {}
+        wpis["odds"] = w.get("odds") or {}
+        wpis["roznica_modeli"] = w.get("roznica_modeli")
+
+
 def _weryfikuj_noge(z: dict, indeks: dict, usuniete: list[str]) -> dict | None:
     """
     Weryfikuje pojedynczą nogę (top3 row lub zdarzenie kuponu):
@@ -463,6 +479,8 @@ def _weryfikuj_noge(z: dict, indeks: dict, usuniete: list[str]) -> dict | None:
     z["mecz"]      = f"{wpis['gospodarz']} vs {wpis['goscie']}"
     z["_verified"] = True
     z["_data"]     = wpis.get("data", "")
+    if wpis.get("roznica_modeli") is not None:
+        z["roznica_modeli"] = wpis["roznica_modeli"]
 
     # FAZA 17.2: twardy filtr longshotów (na finalnym kursie + pred Poissona)
     powod = _powod_odrzucenia_longshot(typ_raw, z.get("kurs"), wpis.get("pred") or {})
@@ -931,9 +949,25 @@ def main():
         _zbierz_migawke_kursow(dry_run=bool(args.dry_run))
 
     from footstats.core.bankroll import is_agent_paused
-    from footstats.utils.admin_user import resolve_admin_user_id
+    from footstats.utils.admin_user import BrakKontaAdmina, resolve_admin_user_id
 
-    admin_uid = resolve_admin_user_id()
+    try:
+        admin_uid = resolve_admin_user_id()
+    except BrakKontaAdmina as e:
+        if args.dry_run:
+            # Podgląd niczego nie zapisuje na konto, więc ma działać także bez bazy.
+            log.warning("dry-run bez konta operatora: %s", e)
+            admin_uid = 0
+        else:
+            # Bez konta nie ma gdzie zapisać kuponów ani salda. Kod 1 = job widoczny jako padnięty.
+            log.error("Przebieg przerwany: %s", e)
+            _wyslij_alarm(
+                "send_alert",
+                "przebieg PRZERWANY bez konta operatora, a powiadomienie nie doszlo",
+                "FootStats: przebieg przerwany",
+                f"{e}. Dzisiejsze typy nie powstaly.",
+            )
+            raise SystemExit(1) from e
     current_bankroll = _bankroll_do_przebiegu(args, admin_uid)
     date_label = args.date or datetime.now().strftime("%Y-%m-%d")
     dry_tag    = "  [yellow]⚠ DRY-RUN[/yellow]" if args.dry_run else ""
@@ -1002,13 +1036,13 @@ def main():
         except (OSError, RuntimeError) as e:
             console.print(f"[dim]Auto-update wynikow: {e}[/dim]")
 
-        # Krok 0b: Analiza porażek AI (Pętla Feedbacku) — uruchamiana po update wyników
+        # Krok 0b: Wnioski z porażek i trafień (Pętla Feedbacku) — uruchamiana po update wyników
         try:
             from footstats.ai.post_match_analyzer import analizuj_porazki
-            stats_fb = analizuj_porazki(days_back=14, dry_run=False)
+            stats_fb = analizuj_porazki(days_back=14, dry_run=False, analizuj_trafienia=True)
             if stats_fb["analyzed"] > 0:
                 console.print(
-                    f"[dim]Pętla Feedbacku: przeanalizowano {stats_fb['analyzed']} porażek[/dim]"
+                    f"[dim]Pętla Feedbacku: przeanalizowano {stats_fb['analyzed']} rozliczeń[/dim]"
                 )
         except (OSError, RuntimeError) as e:
             console.print(f"[dim]Analiza porażek (feedback): {e}[/dim]")
@@ -1208,6 +1242,9 @@ def main():
 
     _sep("KROK 3 — Groq AI")
     dane = _analizuj_groq(wyniki, cel_wygrana_a=args.cel_a, cel_wygrana_b=args.cel_b, stawka=args.stawka)
+
+    # Przed odswiezeniem LIVE — swieze kursy maja pierwszenstwo.
+    _odswiez_indeks(indeks, wyniki)
 
     if args.faza == "final":
         _sep("KROK 3b — Odświeżenie kursów LIVE (faza final)")

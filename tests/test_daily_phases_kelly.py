@@ -154,49 +154,30 @@ def test_brak_historii_nie_drukuje_kalibracji(kalibracja, capsys):
 
 # ── _oblicz_roznica_modeli ──────────────────────────────────────────────────
 
-def _kandydat(pw: float = 50.0, pr: float = 25.0, pp: float = 25.0,
-              wynik_g: int | None = 2, wynik_a: int | None = 1, **kw) -> dict:
-    return {"pw": pw, "pr": pr, "pp": pp,
-            "wynik_g": wynik_g, "wynik_a": wynik_a, "liga": "ENG-Premier League", **kw}
+def _kandydat(pois=(50.0, 25.0, 25.0), rynek=(45.0, 27.0, 28.0)) -> dict:
+    def ramie(p):
+        return None if p is None else dict(zip(("pw", "pr", "pp"), p, strict=True))
+    return {"arm_poisson": ramie(pois), "arm_rynek": ramie(rynek)}
 
 
-def test_dodaje_roznice_modeli():
-    wyniki = [_kandydat()]
+def test_roznica_modeli_w_punktach_procentowych():
+    wyniki = [_kandydat(pois=(50.0, 25.0, 25.0), rynek=(20.0, 25.0, 55.0))]
     dp._oblicz_roznica_modeli(wyniki)
-    assert "roznica_modeli" in wyniki[0]
-    assert 0.0 <= wyniki[0]["roznica_modeli"] <= 1.0
+    assert wyniki[0]["roznica_modeli"] == 30.0
 
 
-def test_kandydat_bez_danych_ml_pomijany():
-    """Brak prawdopodobienstw Bzzoiro = brak porownania. Zero nie jest wynikiem."""
-    wyniki = [_kandydat(pw=0, pr=0, pp=0)]
+def test_duza_rozbieznosc_zabiera_punkty_w_decision_score():
+    """Skala: prog 20 w `decision_score` ma dzialac na prawdziwym wyniku funkcji."""
+    from footstats.core.decision_score import score_kandydat
+    zgodny, rozjechany = _kandydat(), _kandydat(rynek=(20.0, 25.0, 55.0))
+    dp._oblicz_roznica_modeli([zgodny, rozjechany])
+    assert score_kandydat(zgodny)[0] - score_kandydat(rozjechany)[0] == 10
+
+
+def test_brak_ramienia_to_brak_porownania():
+    wyniki = [_kandydat(rynek=None), _kandydat(pois=None), _kandydat(pois=(50.0, None, 25.0))]
     dp._oblicz_roznica_modeli(wyniki)
-    assert "roznica_modeli" not in wyniki[0]
-
-
-def test_zgodne_modele_daja_mala_roznice():
-    """Poisson z 2-1 przewiduje przewage gospodarza; ML tez -> maly rozjazd."""
-    zgodny = [_kandydat(pw=62.0, pr=22.0, pp=16.0, wynik_g=2, wynik_a=1)]
-    dp._oblicz_roznica_modeli(zgodny)
-
-    rozjechany = [_kandydat(pw=10.0, pr=20.0, pp=70.0, wynik_g=3, wynik_a=0)]
-    dp._oblicz_roznica_modeli(rozjechany)
-
-    assert zgodny[0]["roznica_modeli"] < rozjechany[0]["roznica_modeli"]
-
-
-def test_zerowy_wynik_nie_daje_zerowej_lambdy():
-    """Lambda ma dolna granice 0.3 — 0 rozwalilby rozklad Poissona."""
-    wyniki = [_kandydat(wynik_g=0, wynik_a=0)]
-    dp._oblicz_roznica_modeli(wyniki)
-    assert "roznica_modeli" in wyniki[0]
-
-
-def test_none_w_typowanym_wyniku_nie_wywala():
-    # G-9: brak wyniku Bzzoiro = brak sygnału (nie zmyślone 1-1), bez wyjątku.
-    wyniki = [_kandydat(wynik_g=None, wynik_a=None)]
-    dp._oblicz_roznica_modeli(wyniki)
-    assert "roznica_modeli" not in wyniki[0]
+    assert all("roznica_modeli" not in k for k in wyniki)
 
 
 def test_pusta_lista_nie_wywala():
@@ -204,6 +185,6 @@ def test_pusta_lista_nie_wywala():
 
 
 def test_przetwarza_wszystkich_kandydatow():
-    wyniki = [_kandydat(), _kandydat(pw=70.0, pr=20.0, pp=10.0)]
+    wyniki = [_kandydat(), _kandydat(pois=(70.0, 20.0, 10.0))]
     dp._oblicz_roznica_modeli(wyniki)
     assert all("roznica_modeli" in k for k in wyniki)

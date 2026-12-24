@@ -31,7 +31,7 @@ def _patch_pipeline(monkeypatch, build_counter=None):
     monkeypatch.setenv(ENV_BZZOIRO, "fake-key")
     monkeypatch.setattr("footstats.scrapers.bzzoiro.BzzoiroClient", _ClientOK)
     monkeypatch.setattr("footstats.core.quick_picks.szybkie_pewniaczki_2dni",
-                        lambda klient, prog, godziny: list(_WYNIKI))
+                        lambda klient, prog, godziny, cien=True: list(_WYNIKI))
     monkeypatch.setattr("footstats.core.daily_filters._pre_filtruj_ligi", lambda w: list(w))
     monkeypatch.setattr("footstats.core.system_paper.najlepszy_typ", lambda w: (60.0, "1", 1.8))
     monkeypatch.setattr(cd, "_wykryj_model_source", lambda: "poisson-dc")
@@ -92,28 +92,31 @@ def test_bzzoiro_down_graceful(monkeypatch):
     assert r["ok"] is False and "niedost" in r["error"].lower()
 
 
-def test_model_source_default_z_danymi_to_poisson(monkeypatch):
+def test_model_source_default_z_danymi_to_poisson(monkeypatch, tmp_path):
     """Default (env unset = ON) + dane → poisson-dc."""
     import pandas as pd
     monkeypatch.delenv("QUICK_PICKS_USE_POISSON_CACHE", raising=False)
-    monkeypatch.setattr("footstats.data.historical_loader.load_cached",
-                        lambda: pd.DataFrame({"home": ["A"], "away": ["B"], "hg": [1], "ag": [0]}))
+    plik = tmp_path / "d.parquet"
+    pd.DataFrame({"date": [pd.Timestamp("2026-12-01")]}).to_parquet(plik)
+    monkeypatch.setattr("footstats.data.historical_loader.sciezka_pelnego", lambda: plik)
     assert cd._wykryj_model_source() == "poisson-dc"
 
 
-def test_model_source_escape_hatch_off_to_bzzoiro(monkeypatch):
+def test_model_source_escape_hatch_off_to_bzzoiro(monkeypatch, tmp_path):
     """Escape-hatch =0 → bzzoiro-ml (Poisson wyłączony świadomie), nawet z danymi."""
     import pandas as pd
     monkeypatch.setenv("QUICK_PICKS_USE_POISSON_CACHE", "0")
-    monkeypatch.setattr("footstats.data.historical_loader.load_cached",
-                        lambda: pd.DataFrame({"home": ["A"], "away": ["B"], "hg": [1], "ag": [0]}))
+    plik = tmp_path / "d.parquet"
+    pd.DataFrame({"date": [pd.Timestamp("2026-12-01")]}).to_parquet(plik)
+    monkeypatch.setattr("footstats.data.historical_loader.sciezka_pelnego", lambda: plik)
     assert cd._wykryj_model_source() == "bzzoiro-ml"
 
 
-def test_model_source_brak_danych_to_bzzoiro(monkeypatch):
-    """Brak parquet (load_cached None) → bzzoiro-ml mimo default ON."""
+def test_model_source_brak_danych_to_bzzoiro(monkeypatch, tmp_path):
+    """Brak parquet → bzzoiro-ml mimo default ON."""
     monkeypatch.delenv("QUICK_PICKS_USE_POISSON_CACHE", raising=False)
-    monkeypatch.setattr("footstats.data.historical_loader.load_cached", lambda: None)
+    monkeypatch.setattr("footstats.data.historical_loader.sciezka_pelnego",
+                        lambda: tmp_path / "brak.parquet")
     assert cd._wykryj_model_source() == "bzzoiro-ml"
 
 
@@ -199,7 +202,7 @@ def test_draft_live_zawiera_swiezosc(monkeypatch):
 def test_noga_dry_runu_ma_godzine_startu(monkeypatch):
     _patch_pipeline(monkeypatch)
     monkeypatch.setattr("footstats.core.quick_picks.szybkie_pewniaczki_2dni",
-                        lambda klient, prog, godziny: [
+                        lambda klient, prog, godziny, cien=True: [
                             {"gospodarz": "A", "goscie": "B", "liga": "ENG",
                              "data": "2099-08-01", "godzina": "20:45",
                              "odds": {"1": 1.8}},

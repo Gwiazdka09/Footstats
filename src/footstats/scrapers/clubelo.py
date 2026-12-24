@@ -36,7 +36,9 @@ from footstats.utils.normalize import _norm_ascii
 log = logging.getLogger(__name__)
 
 _BASE = "http://api.clubelo.com"
-_TIMEOUT = 20
+# (polaczenie, odpowiedz). Serwer bywa martwy tygodniami — to sygnal poboczny,
+# wiec czekanie na samo polaczenie nie moze zjadac limitu draftu.
+_TIMEOUT = (4, 20)
 _UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"

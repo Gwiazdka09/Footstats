@@ -38,7 +38,6 @@ MODULY_CACHE = [
     ("footstats.scrapers.sts_kursy", "CACHE_DIR"),
     ("footstats.scrapers.sts_inspiracje", "CACHE_DIR"),
     ("footstats.scrapers.superbet", "CACHE_DIR"),
-    ("footstats.scrapers.enriched", "CACHE_DIR"),
     ("footstats.scrapers.form_scraper", "CACHE_DIR"),
     ("footstats.scrapers.sofascore_odds", "CACHE_DIR"),
     ("footstats.scrapers.understat_xg", "_CACHE_DIR"),

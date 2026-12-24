@@ -1,6 +1,7 @@
 import logging
 import time
 import requests
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from footstats.utils.cache import _cache_get, _cache_set
 from footstats.config import PEWNIACZEK_DNI, BZZOIRO_MAX_ROZN
@@ -26,6 +27,7 @@ _BZZ_RYNKI_KURSOW = {
     "over_under_25": {"over": "over_2_5", "under": "under_2_5"},
     "btts":          {"yes": "btts"},
 }
+_BZZ_WATKI_KURSOW = 3   # rynki rownolegle: 24.12 pomiar 6,8 s zamiast ok. 20 s
 _BZZ_MAX_STRON_KURSOW = 40   # ~2800 wierszy 1X2 na 17.12.2026 = 14 stron
 
 # ================================================================
@@ -212,32 +214,40 @@ class BzzoiroClient:
             })
         return wynik
 
+    def _wiersze_kursow(self, rynek: str) -> list[dict]:
+        """Wszystkie strony /odds/ jednego rynku (strony po kolei, bo prowadzi kursor)."""
+        wiersze: list[dict] = []
+        sciezka: str | None = "/odds/"
+        params: dict | None = {"bookmaker_slug": "consensus", "market": rynek,
+                               "is_live": "false", "limit": _BZZ_LIMIT_STRONY}
+        for _ in range(_BZZ_MAX_STRON_KURSOW):
+            dane = self._get(sciezka, params=params)
+            if dane is None:
+                logger.warning("Bzzoiro kursy %s: brak odpowiedzi, dane niepelne", rynek)
+                break
+            wiersze += dane.get("results") or []
+            # `next` to pelny URL z kursorem — idziemy za nim dokladnie.
+            sciezka, params = dane.get("next"), None
+            if not sciezka:
+                break
+        else:
+            logger.warning("Bzzoiro kursy %s: limit %s stron, dane moga byc niepelne",
+                           rynek, _BZZ_MAX_STRON_KURSOW)
+        return wiersze
+
     def _kursy_konsensusu(self, event_ids: set) -> dict:
         """Kursy konsensusu z /odds/ dla podanych meczow: {event_id: odds}.
 
         Mecz bez pelnego 1X2 nie dostaje kursow (jak w v1: brak odds_home -> None).
         """
         zebrane: dict = {}
-        for rynek, mapa in _BZZ_RYNKI_KURSOW.items():
-            sciezka: str | None = "/odds/"
-            params: dict | None = {"bookmaker_slug": "consensus", "market": rynek,
-                                   "is_live": "false", "limit": _BZZ_LIMIT_STRONY}
-            for _ in range(_BZZ_MAX_STRON_KURSOW):
-                dane = self._get(sciezka, params=params)
-                if dane is None:
-                    logger.warning("Bzzoiro kursy %s: brak odpowiedzi, dane niepelne", rynek)
-                    break
-                for w in dane.get("results") or []:
+        with ThreadPoolExecutor(max_workers=_BZZ_WATKI_KURSOW) as pula:
+            strony = pula.map(self._wiersze_kursow, _BZZ_RYNKI_KURSOW)
+            for mapa, wiersze in zip(_BZZ_RYNKI_KURSOW.values(), strony):
+                for w in wiersze:
                     klucz = mapa.get(w.get("outcome"))
                     if klucz and w.get("event_id") in event_ids:
                         zebrane.setdefault(w["event_id"], {})[klucz] = w.get("decimal_odds")
-                # `next` to pelny URL z kursorem — idziemy za nim dokladnie.
-                sciezka, params = dane.get("next"), None
-                if not sciezka:
-                    break
-            else:
-                logger.warning("Bzzoiro kursy %s: limit %s stron, dane moga byc niepelne",
-                               rynek, _BZZ_MAX_STRON_KURSOW)
 
         wynik = {}
         for eid, k in zebrane.items():
@@ -343,6 +353,17 @@ def _pred_ml_z_v2(markets: dict) -> dict | None:
     }
 
 
+def _liczba(v: object) -> float | None:
+    """Liczba bez zgadywania skali; None, gdy pusta albo nieliczbowa."""
+    if v is None:
+        return None
+    try:
+        return float(str(v).strip().rstrip("%"))
+    except ValueError:
+        logger.warning("Bzzoiro: prawdopodobienstwo %r nie jest liczba", v)
+        return None
+
+
 def _bzz_parse_prob(pred_ml: dict) -> tuple:
     """
     Uniwersalny parser Bzzoiro – WSZYSTKIE znane formaty API sports.bzzoiro.com.
@@ -420,6 +441,14 @@ def _bzz_parse_prob(pred_ml: dict) -> tuple:
         pw = p0(pred_ml.get("prob_home_win"))
         pr = p0(pred_ml.get("prob_draw"))
         pp = p0(pred_ml.get("prob_away_win"))
+        surowe = [_liczba(pred_ml.get(k)) for k in
+                  ("prob_home_win", "prob_draw", "prob_away_win")]
+        if None not in surowe and sum(surowe) > 5:
+            # Suma mowi, ze to procenty — wtedy 0.7 znaczy 0.7%, nie 70%.
+            # `p` zgaduje skale dla kazdej liczby osobno i robilo z outsidera 41%.
+            return norm(*surowe,
+                        _liczba(pred_ml.get("prob_btts_yes")),
+                        _liczba(pred_ml.get("prob_over_25")))
         if pw + pr + pp > 5:
             return norm(pw, pr, pp,
                         p(pred_ml.get("prob_btts_yes")),

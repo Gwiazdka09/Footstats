@@ -46,39 +46,40 @@ def _check_var(key: str, required: bool, desc: str, min_len: int) -> tuple[str, 
     if not val:
         return (RED if required else YELLOW, "BRAK")
     if len(val) < min_len:
-        return (YELLOW, f"ZA KR�TKI ({len(val)} < {min_len})")
+        return (RED if required else YELLOW, f"ZA KR�TKI ({len(val)} < {min_len})")
     if any(p in val.lower() for p in PLACEHOLDER_FRAGMENTS):
-        return (YELLOW, "PLACEHOLDER")
+        return (RED if required else YELLOW, "PLACEHOLDER")
     return (GREEN, "OK")
 
 
 def _check_db() -> tuple[bool, str]:
     url = os.getenv("DATABASE_URL", "").strip()
+    if not url:
+        # Aplikacja nie ma fallbacku na SQLite: `db.connect()` rzuca bez tej zmiennej.
+        return False, "Brak DATABASE_URL"
     try:
-        if url:
-            import psycopg2
+        import psycopg2
 
-            conn = psycopg2.connect(url, connect_timeout=5)
-            conn.close()
-            return True, "PostgreSQL OK (DATABASE_URL)"
-        from footstats.config import DB_PATH
-        import sqlite3
-
-        if not DB_PATH.exists():
-            return False, f"Brak pliku DB: {DB_PATH}"
-        with sqlite3.connect(DB_PATH) as conn:
-            conn.execute("SELECT 1").fetchone()
-        return True, f"SQLite OK ({DB_PATH.name})"
+        conn = psycopg2.connect(url, connect_timeout=5)
+        conn.close()
+        return True, "PostgreSQL OK (DATABASE_URL)"
     except Exception as e:
         return False, str(e)[:80]
 
 
 def _check_admin_user() -> tuple[bool, str]:
     try:
-        from footstats.utils.admin_user import get_operator_admin_username, resolve_admin_user_id
+        from footstats.utils.admin_user import get_operator_admin_username
+        from footstats.utils.db import connect
 
         name = get_operator_admin_username()
-        uid = resolve_admin_user_id()
+        with connect() as conn:
+            row = conn.execute(
+                "SELECT id FROM users WHERE username = ? AND is_active = TRUE"
+                " AND is_admin = TRUE", (name,)).fetchone()
+        if not row:
+            return False, f"Brak aktywnego konta {name} z prawami admina"
+        uid = row["id"]
         return True, f"{name} ? user_id={uid}"
     except Exception as e:
         return False, str(e)[:80]
@@ -118,12 +119,12 @@ def _check_telegram() -> tuple[bool, str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="FootStats preflight (SQLite)")
+    parser = argparse.ArgumentParser(description="FootStats preflight")
     parser.add_argument("--strict", action="store_true")
     args = parser.parse_args()
 
     env_file = ROOT / ".env"
-    print(f"\n{'='*60}\n  FootStats Preflight (SQLite)\n  .env: {'OK' if env_file.exists() else 'brak'}\n{'='*60}\n")
+    print(f"\n{'='*60}\n  FootStats Preflight\n  .env: {'OK' if env_file.exists() else 'brak'}\n{'='*60}\n")
 
     errors = warnings = 0
 
@@ -156,6 +157,8 @@ def main() -> int:
 
     ok, msg = _check_telegram()
     print(f"  {'?' if ok else '?'} {'Telegram':<22} {msg}")
+    if not ok:
+        warnings += 1
 
     print(f"\n{'='*60}")
     if errors:

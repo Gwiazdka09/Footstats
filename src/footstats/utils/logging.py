@@ -34,14 +34,10 @@ from datetime import datetime
 
 # Re-export: symbole wydzielone do osobnych modułów (dekompozycja grab-bag).
 # Kompatybilność wstecz — istniejące `from footstats.utils.logging import
-# Blad*/Bezpieczny*` oraz `except logging.BladBudzetu` działają (ten sam obiekt).
+# Blad*` oraz `except logging.BladBudzetu` działają (ten sam obiekt).
 from footstats.utils.exceptions import (  # noqa: F401
-    BladPolaczenia,
     BladBudzetu,
     BladDanych,
-)
-from footstats.utils.safe_http import (  # noqa: F401
-    BezpiecznyHTTP,
 )
 
 # ── Konfiguracja ────────────────────────────────────────────────────

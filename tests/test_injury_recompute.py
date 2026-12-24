@@ -47,7 +47,7 @@ def test_prawdopodobienstwa_pozostaja_sensowne():
 def test_korekta_kontuzji_synchronizuje_pred():
     """Czytelnicy w["pred"] (analyzer, rag, longshot) widzą te same liczby co pola płaskie."""
     pred = {"p_wygrana": 45.0, "p_remis": 27.0, "p_przegrana": 28.0,
-            "btts": 52.0, "over25": 55.0, "under25": 45.0, "lambda_g": 1.4}
+            "btts": 52.0, "over25": 55.0, "under25": 45.0, "lambda_g": 1.4, "liga": "Testowa"}
     w = dict(_BASE, pred=pred, injuries_home=[{"position": "F"}, {"position": "F"}])
     _apply_injury_corrections([w])
     assert w["pw"] != _BASE["pw"]
@@ -57,7 +57,9 @@ def test_korekta_kontuzji_synchronizuje_pred():
     assert w["pred"]["over25"] == w["o25"]
     assert w["pred"]["btts"] == w["bt"]
     assert w["pred"]["under25"] == round(100.0 - w["o25"], 1)
-    assert w["pred"]["lambda_g"] == 1.4          # nieruszone pola zostają
+    # λ idzie za korektą — z niej liczą się linie Over/Under inne niż 2.5.
+    assert (w["pred"]["lambda_g"], w["pred"]["lambda_a"]) == (w["lambda_h"], w["lambda_a"])
+    assert w["pred"]["liga"] == "Testowa"        # nieruszone pola zostają
     assert pred["p_wygrana"] == 45.0             # oryginalny dict nie jest mutowany
 
 

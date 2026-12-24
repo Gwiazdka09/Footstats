@@ -22,7 +22,10 @@ ROTACJA_KARA    = 0.80
 ZMECZ_GODZ      = 72
 ZMECZ_KARA_OBR  = 0.85
 ZEMSTA_MIN_GOLE = 3
-ZEMSTA_BONUS    = 1.15
+# Walk-forward 24.12.2026 na meczach dotknietych: BEZ mnoznika log-loss 1X2 nizszy
+# o 0,0129 (n=1524, z=5,1) i 0,0093 (n=2086, z=4,4). Domyslna wartosc zostaje do konca
+# pomiaru wagi rynku (01.01); potem `ZEMSTA_BONUS=1.0` — patrz docs/obserwacja_modelu.md.
+ZEMSTA_BONUS    = float(os.getenv("ZEMSTA_BONUS", "1.15"))
 
 H2H_OKNO_DNI       = 730
 H2H_MIN_MECZE      = 2

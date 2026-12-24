@@ -31,6 +31,22 @@ def gole_90min_z_fixture(fixture: dict) -> tuple[int, int] | None:
     return home, away
 
 
+def gole_90min_z_fdb(mecz: dict) -> tuple[int, int] | None:
+    """Gole z meczu football-data.org (API v4) po 90 minutach.
+
+    `fullTime` zawiera tam dogrywke ORAZ rzuty karne: przyklad z dokumentacji
+    (general/v4/overtime) ma `fullTime` 7-6 przy `regularTime` 1-1. Dlatego po
+    dogrywce i karnych bierzemy `regularTime`, a gdy go brak -> None.
+    """
+    score = mecz.get("score") or {}
+    po_90 = score.get("duration") in ("EXTRA_TIME", "PENALTY_SHOOTOUT")
+    zrodlo = score.get("regularTime" if po_90 else "fullTime") or {}
+    home, away = zrodlo.get("home"), zrodlo.get("away")
+    if home is None or away is None:
+        return None
+    return home, away
+
+
 def _na_liczbe(tekst: str) -> float:
     return float(tekst.replace(",", "."))
 

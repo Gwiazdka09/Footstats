@@ -64,7 +64,6 @@ _OPCJONALNE = {
     # `loguru` zniknal 2026-07-30 razem z setup_logging() — byl jej jedynym
     # uzyciem, a logi JSON i tak robi _JsonFormatter (api/main.py) na stdlib.
     "tabulate": "core/backtest.py ma wlasna implementacje zastepcza tabulate()",
-    "feedparser": "scrapers/enriched.py — wzbogacanie RSS, nieobowiazkowe dla predykcji",
     "soccerdata": "data/historical_loader.py — jednorazowy import historii, uruchamiany recznie",
     "prometheus_client": "metryki /metrics — brak = brak metryk, pipeline dziala",
     "sentence_transformers": "RAG embeddings — ciezki model, swiadomie poza obrazem produkcyjnym",

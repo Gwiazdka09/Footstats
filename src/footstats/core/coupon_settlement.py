@@ -33,6 +33,7 @@ from footstats.core.bankroll import zmien_saldo
 from footstats.core.coupon_tracker import wyplata_po_podatku
 from footstats.scrapers.sources.espn_stats import statystyki_meczu
 from footstats.utils.betting import (
+    gole_90min_z_fdb,
     oblicz_tip_correct,
     powod_nierozliczalny,
     wymaga_statystyk,
@@ -398,11 +399,10 @@ def _znajdz_wynik_fdb(home: str, away: str, matches: list[dict]) -> str | None:
         fa = m.get("awayTeam", {}).get("name", "")
         score = min(team_similarity(home, fh), team_similarity(away, fa))
         if score >= 0.70 and score > best_score:
-            ft = m.get("score", {}).get("fullTime", {})
-            hg, ag = ft.get("home"), ft.get("away")
-            if hg is not None and ag is not None:
+            gole = gole_90min_z_fdb(m)
+            if gole is not None:
                 best_score = score
-                best_result = f"{hg}-{ag}"
+                best_result = f"{gole[0]}-{gole[1]}"
     return best_result
 
 

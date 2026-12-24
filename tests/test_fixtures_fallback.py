@@ -205,7 +205,7 @@ class _BzzDown:
 
 def _patch_wspolne(monkeypatch, fallback_valid=True):
     monkeypatch.setattr("footstats.core.quick_picks.szybkie_pewniaczki_2dni",
-                        lambda klient, prog, godziny: list(_WYNIKI))
+                        lambda klient, prog, godziny, cien=True: list(_WYNIKI))
     monkeypatch.setattr("footstats.core.daily_filters._pre_filtruj_ligi", lambda w: list(w))
     monkeypatch.setattr("footstats.core.system_paper.najlepszy_typ", lambda w: (60.0, "1", 1.8))
     monkeypatch.setattr(cd, "_wykryj_model_source", lambda: "poisson-dc")

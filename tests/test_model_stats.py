@@ -35,3 +35,30 @@ def test_model_vs_live_requires_auth(client):
 def test_model_vs_live_rejects_non_admin(client):
     resp = client.get("/api/admin/model-vs-live", headers={"Authorization": f"Bearer {_token(adm=False)}"})
     assert resp.status_code == 403
+
+
+def test_roi_liczone_tylko_z_kuponow_systemu(client, monkeypatch):
+    from footstats.api.routes import model_stats
+
+    zapytania = []
+
+    class _Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def execute(self, sql, params=()):
+            zapytania.append((sql, params))
+            return self
+
+        def fetchall(self):
+            return []
+
+    monkeypatch.setattr(model_stats, "_connect", _Conn)
+    monkeypatch.setattr(model_stats, "resolve_system_user_id", lambda: 2)
+    resp = client.get("/api/admin/model-vs-live", headers={"Authorization": f"Bearer {_token(adm=True)}"})
+    assert resp.status_code == 200
+    sql, params = next(z for z in zapytania if "coupons" in z[0])
+    assert "user_id = ?" in sql and params == (2,)

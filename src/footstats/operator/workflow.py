@@ -22,7 +22,7 @@ from footstats.operator.runner import (
     run_capability,
 )
 from footstats.operator.smoke_api import run_api_check
-from footstats.utils.admin_user import resolve_admin_user_id
+from footstats.utils.admin_user import BrakKontaAdmina, resolve_admin_user_id
 
 log = logging.getLogger(__name__)
 
@@ -32,16 +32,35 @@ LOG_FILE = PROJECT_ROOT / "data" / "logs" / "operator_agent.log"
 
 
 class OperatorWorkflow:
-    def __init__(self, user_id: int | None = None) -> None:
-        self.user_id = user_id or resolve_admin_user_id()
+    dry_run: bool = False  # domyslna wartosc takze dla obiektow z __new__
+    _user_id: int | None = None
+
+    @property
+    def user_id(self) -> int:
+        """Konto rozwiązywane dopiero przy użyciu: preflight ma działać także bez bazy."""
+        if not self._user_id:
+            self._user_id = resolve_admin_user_id()
+        return self._user_id
+
+    def __init__(self, user_id: int | None = None, dry_run: bool = False) -> None:
+        self._user_id = user_id
+        # dry_run: bez Telegrama i bez zapisu recenzji do bazy (G-cli-2). Wczesniej
+        # --dry-run trafialo tylko do daily_agent, a operator i tak pisal i wysylal.
+        self.dry_run = dry_run
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
     def _save_state(self, phase: str, data: dict) -> None:
+        try:
+            uid = self.user_id
+        except BrakKontaAdmina as e:
+            # Preflight ma zapisac wynik takze wtedy, gdy baza lezy.
+            log.warning("Stan operatora bez konta: %s", e)
+            uid = None
         payload = {
             "phase": phase,
             "updated_at": datetime.now().isoformat(),
-            "user_id": self.user_id,
+            "user_id": uid,
             **data,
         }
         STATE_FILE.write_text(
@@ -54,6 +73,9 @@ class OperatorWorkflow:
     # robil ostatnio", a nie log do wznawiania. Wznawianie nigdy nie powstalo.
 
     def _notify(self, text: str) -> None:
+        if self.dry_run:
+            log.info("[dry-run] Telegram pominiety: %s", text[:200])
+            return
         try:
             from footstats.utils.telegram_notify import send_message, telegram_dostepny
 
@@ -118,7 +140,7 @@ class OperatorWorkflow:
         if dry_run:
             cmd.append("--dry-run")
 
-        self._notify(f"Operator: start daily_agent draft (user_id={self.user_id})")
+        self._notify("Operator: start daily_agent draft")
         t0 = time.monotonic()
         try:
             # Ten sam interpreter i PYTHONPATH co run_capability (G-operator-4).
@@ -161,7 +183,7 @@ class OperatorWorkflow:
 
         rows = [dict(c) if hasattr(c, "keys") else c for c in coupons]
         reviews = review_coupons(rows, max_legs=max_legs)
-        if persist:
+        if persist and not self.dry_run:
             for item in reviews:
                 cid = item.get("coupon_id")
                 # Blad Groqa nie trafia do coupons.groq_reasoning (G-operator-5).
@@ -183,7 +205,7 @@ class OperatorWorkflow:
         skip_smoke: bool = False,
         dry_run_pipeline: bool = False,
     ) -> tuple[Path, Path]:
-        self._notify(f"Operator: start FULL (user_id={self.user_id})")
+        self._notify("Operator: start FULL")
         smoke_results: list[RunResult] = []
 
         pf = self.run_preflight()
@@ -211,7 +233,7 @@ class OperatorWorkflow:
         if not critical_fail and (pipeline_result is None or pipeline_result.ok):
             reviews = self.run_review()
 
-        extra = {"review": reviews, "user_id": self.user_id}
+        extra = {"review": reviews}
         json_p, md_p = write_report("full", smoke_results, extra)
         self._notify(f"Operator: done. Report: {md_p.name}")
         return json_p, md_p

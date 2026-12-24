@@ -8,6 +8,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 
 from footstats.api.auth import require_admin
+from footstats.utils.admin_user import resolve_system_user_id
 from footstats.utils.db import connect as _connect
 
 router = APIRouter(prefix="/api", tags=["admin", "model-stats"])
@@ -38,7 +39,9 @@ def model_vs_live(_admin: int = Depends(require_admin)):
             ).fetchall()
             coup = conn.execute(
                 "SELECT status, stake_pln, payout_pln FROM coupons "
-                "WHERE status IN ('WON','WIN','LOST','LOSE')"
+                "WHERE status IN ('WON','WIN','LOST','LOSE') AND user_id = ?",
+                # Bez dzienników użytkowników: panel pokazuje ROI modelu.
+                (resolve_system_user_id(),),
             ).fetchall()
     except Exception as e:  # noqa: BLE001 — DB/psycopg2: zwróć 503, nie 500
         log.warning("model-vs-live: odczyt DB nieudany: %s", e)

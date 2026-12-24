@@ -1931,3 +1931,520 @@ Pliki nieprzeczytane: brak (cały przydzielony zakres przeczytany).
 - Zysk: Zero uruchomień Chromium przy trafieniu w cache lub przy blokadzie IP SofaScore (mierzalne czasem fallbacku kursów i liczbą wywołań `_sofa_session`) oraz mniejsza powierzchnia martwego kodu bez pułapek typu `success=True` na pustych wynikach.
 - Koszt/ryzyko: mały — zmiana klucza cache w `sofascore_odds.py` jest lokalna dla jednego pliku, a usunięcie nieużywanych modułów wymaga tylko wcześniejszej weryfikacji importów.
 
+
+## rdzen-1 (2026-12-19)
+
+Przejrzane pliki (11): `src/footstats/telegram_bot.py`, `src/footstats/scrapers/kursy.py`, `src/footstats/betbuilder.py`, `src/footstats/daily_agent_output.py`, `src/footstats/data_fetcher.py`, `src/footstats/scrapers/sources/flashscore_source.py`, `src/footstats/daily_agent_scheduler.py`, `src/footstats/weekly_report.py`, `src/footstats/utils/safe_http.py`, `src/footstats/daily_agent_decision.py`, `src/footstats/utils/admin_user.py`.
+Pliki nieprzeczytane: brak (w `data_fetcher.py` brak krytycznych błędów produkcyjnych — interaktywne CLI / ścieżka API-Football wyłączona na prod).
+
+### G-rdzen-1-1 · `telegram_bot._get_updates` serializuje `allowed_updates` bez JSON i cicho połyka HTTP 400 (martwy bot)
+- Status: NAPRAWIONE — PR #156 (`allowed_updates` jako JSON)
+- Miejsce: src/footstats/telegram_bot.py:46-56
+- Kod:
+  ```python
+  params: dict = {"timeout": POLL_TIMEOUT, "allowed_updates": ["message"]}
+  ...
+  data = r.json()
+  return data.get("result", []) if data.get("ok") else []
+  ```
+- Problem: `requests.get(..., params={"allowed_updates": ["message"]})` koduje listę w query stringu jako `allowed_updates=message` zamiast tablicy JSON `["message"]`. Telegram Bot API dla `getUpdates` wymaga zserializowanego JSON-a (`json.dumps(["message"])`) i odrzuca `allowed_updates=message` błędem HTTP 400 `{"ok": false, "description": "Bad Request: can't parse allowed_updates JSON object"}`. Ponieważ `:56` dla `ok=False` zwraca `[]` bez żadnego logu, `run_polling()` kręci się w nieskończoność ze `sleep(1)`, a bot na produkcji nigdy nie odbierze ani jednej wiadomości.
+- Pewność: wysoka
+
+### G-rdzen-1-2 · `telegram_bot._cmd_start`: rozjazd UTC (Cloud Run) vs czas lokalny unieważnia noncy + wyciek wyjątków bez autoryzacji
+- Status: CZĘŚCIOWO — PR #156 (ważność noncu liczona w UTC po obu stronach: `api/auth.py` i bot). Treść wyjątku w odpowiedzi `/start` → razem z G-rdzen-1-3
+- Miejsce: src/footstats/telegram_bot.py:171-187 (w powiązaniu z src/footstats/api/auth.py:813, src/footstats/db/migrations.py:322)
+- Kod:
+  ```python
+  now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+  with connect() as conn:
+      row = conn.execute(
+          "SELECT id, username FROM users"
+          " WHERE telegram_link_nonce = ? AND telegram_link_nonce_exp > ?",
+          (nonce, now),
+      ).fetchone()
+  ...
+  except (ImportError, RuntimeError, OSError) as e:
+      return f"Błąd: {e}"
+  ```
+- Problem: (1) `api/auth.py:813` (na Cloud Run w strefie UTC) zapisuje `telegram_link_nonce_exp = now_UTC + 15 min` do kolumny `TIMESTAMP` bez strefy, natomiast `telegram_bot.py` (daemon lokalny Windows wg `:250`, strefa CET/CEST = UTC+1/+2) porównuje ją z naiwnym `datetime.now()` — lokalny zegar jest 60–120 min przed UTC, więc warunek `telegram_link_nonce_exp > now` jest zawsze fałszywy i każdy świeży kod z panelu natychmiast odpada jako wygasły (zamiast `CURRENT_TIMESTAMP` lub UTC po obu stronach). (2) `_handle` (`:211-213`) woła `_cmd_start` przed gate'em `_allowed_chat()`, więc `:186-187` odsyła dowolnemu nieautoryzowanemu użytkownikowi Telegrama surową treść wyjątków `RuntimeError`/`OSError` (np. komunikaty z warstwy bazy/konfiguracji).
+- Pewność: wysoka
+
+### G-rdzen-1-3 · `telegram_bot`: niełapane `psycopg2.Error`/`TypeError` zabijają daemon, `_reply` gubi błędy HTML, a `/kupon` i `/void` ignorują `user_id`
+- Status: ODŁOŻONE — bot nie jest wdrożony (brak w jobach/Cloud Run), uruchamiany ręcznie; razem z P-rdzen-1-1
+- Miejsce: src/footstats/telegram_bot.py:67-72, 103-137, 260-265
+- Kod:
+  ```python
+  requests.post(
+      API_BASE.format(token=_token(), method="sendMessage"),
+      json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
+      timeout=10,
+  )
+  ...
+  conn.execute("UPDATE coupons SET status='VOID',"
+      " settled_at=COALESCE(settled_at, CURRENT_TIMESTAMP) WHERE id=%s", (cid,))
+  ```
+- Problem: (1) Żaden handler (`:97, :121, :136, :159, :186`) ani `run_polling` (`:264`: `except (RuntimeError, KeyError, ValueError)`) nie łapie `psycopg2.Error` ani `TypeError` — chwilowy błąd Supabase lub `total_odds=None`/`stake_pln=None` (kolumny nullable w `schema.py:41-42`) w `_cmd_kupon:115` (`:.2f`) zabija cały daemon. (2) `_reply` wysyła `parse_mode="HTML"` bez sprawdzania `r.ok` i bez `html.escape` dla nazw drużyn (`:111`), `username` (`:185`), `cmd` (`:245`) i `e` — jeden znak `<` lub błędne `&` daje HTTP 400 `can't parse entities` i ciche zniknięcie odpowiedzi. (3) `_cmd_kupon` (`:105-107`) nie filtruje po `user_id` ani `status='ACTIVE'` (pokazuje ostatni kupon dowolnego usera, w tym `DRAFT`/`LOST`), a `_cmd_void` nie sprawdza `user_id`, `rowcount` ani statusu — może nadpisać cudzy lub już rozliczony kupon `WON`/`LOST` i zwraca sukces nawet dla nieistniejącego ID, bez zwrotu stawki w bankrollu.
+- Pewność: wysoka
+
+### G-rdzen-1-4 · `betbuilder.fmt_bb_sugestie` ma odwrócony wzór na EV (`kurs_f / kurs_rynkowy - 1`)
+- Status: NAPRAWIONE — PR #156 (EV = p × kurs − 1). Dziś bez efektu: `fmt_bb_sugestie` nigdzie nie dostaje `kurs_rynkowy`
+- Miejsce: src/footstats/betbuilder.py:243-249
+- Kod:
+  ```python
+  kurs_f = round(1.0 / prob, 2)
+  ev_str = ""
+  if kurs_rynkowy and kurs_rynkowy > 1.0:
+      ev     = kurs_f / kurs_rynkowy - 1.0
+      ev_str = f" EV={ev * 100:+.0f}%"
+  ```
+- Problem: `kurs_f = 1 / prob` to kurs sprawiedliwy modelu, a `kurs_rynkowy` to kurs bukmachera. Wartość oczekiwana wynosi `EV = prob * kurs_rynkowy - 1 = kurs_rynkowy / kurs_f - 1`. Odwrócony ułamek zamienia znak EV: dla opłacalnego zakładu (`prob=0.50`, `kurs_f=2.00`, `kurs_rynkowy=2.50`, realnie `EV=+25%`) funkcja generuje `EV=-20%`, a dla silnie nieopłacalnego (`kurs_rynkowy=1.50`, realnie `EV=-25%`) generuje `EV=+33%`, odwracając sygnał w kontekście przekazywanym do LLM.
+- Pewność: wysoka
+
+### G-rdzen-1-5 · `betbuilder._para_sprzeczna` przepuszcza sprzeczne i redundantne pary O/U w formacie legacy
+- Status: ODŁOŻONE — sugestie BetBuildera to rynki zamrożone (reguła odmrożenia z 22.10)
+- Miejsce: src/footstats/betbuilder.py:66-74, 121-122 (oraz :51)
+- Kod:
+  ```python
+  _LEGACY_PARY: list[frozenset] = [
+      ...
+      frozenset({"over 2.5", "under 2.5"}),
+      frozenset({"over 1.5", "under 1.5"}),
+  ]
+  ...
+  if not ma or ma != mb:
+      return False
+  ```
+- Problem: Dla nazw w formacie legacy Poissona (bez prefiksu marketu `": "`, obsługiwanego wg `:6`) `ma == mb == ""`, więc warunek `if not ma` kończy sprawdzanie przed regułami O/U (`:132-153`). `_LEGACY_PARY` zawiera tylko dokładne pary `1.5` i `2.5`, przez co `generuj_kombinacje()` przepuszcza niemożliwe pary (`Over 3.5 + Under 3.5`, `Over 2.5 + Under 1.5`, `Over 0.5 + Under 0.5`) oraz redundantne (`Over 1.5 + Over 2.5`), mnożąc ich kursy. Dodatkowo `_OU_RE` (`:51`, `\d+\.?\d*`) przy polskim przecinku (`"powyżej 2,5"`) parsuje linię jako `2.0`.
+- Pewność: wysoka
+
+### G-rdzen-1-6 · `utils/admin_user.resolve_admin_user_id`: cichy fallback na `user_id=1` bez weryfikacji `is_admin = TRUE`
+- Status: NAPRAWIONE — PR #175 (decyzja właściciela 24.12: brak konta przerywa przebieg)
+- Miejsce: src/footstats/utils/admin_user.py:24-51
+- Kod:
+  ```python
+  row = conn.execute(
+      "SELECT id FROM users WHERE username = ? AND is_active = TRUE",
+      (username,),
+  ).fetchone()
+  ...
+  except (OSError, ValueError, RuntimeError, psycopg2.Error) as exc:
+      log.warning("resolve_admin_user_id: %s - fallback user_id=%s", exc, fallback)
+  return fallback
+  ```
+- Problem: (1) Zapytanie nie sprawdza `is_admin = TRUE`, więc błędnie ustawiona zmienna `OPERATOR_ADMIN_USERNAME` lub zdegradowane konto zwraca ID zwykłego użytkownika jako konto operatora. (2) Przy przejściowym błędzie DB (`psycopg2.Error`) albo braku aktywnego konta `Admin_JG` (domyślne z `:15`, inne niż `'admin'` seedowane w `migrations.py:246`) funkcja nie przerywa operacji, lecz cicho zwraca `fallback=1`. Wywołujący (`daily_io._zapisz_kupon_do_db`, `daily_agent.main`) zapisują kupony i wykonują `process_bet` na koncie `id=1`, rozszczepiając saldo i historię kuponów między dwoma kontami.
+- Pewność: wysoka
+
+### G-rdzen-1-7 · `utils/safe_http.BezpiecznyHTTP.get`: wyciek sekretów z `url`/`params` w logach błędów i niespójny kontrakt po wyczerpaniu retry
+- Status: ODŁOŻONE — `BezpiecznyHTTP` martwy (tylko re-eksport w `utils/logging.py`, zero wołających); kandydat do usunięcia
+- Miejsce: src/footstats/utils/safe_http.py:47-48, 90-112
+- Kod:
+  ```python
+  logger.debug("HTTP GET [proba %d/%d]: %s | params=%s",
+               prob + 1, retries + 1, url, params)
+  ...
+  except requests.exceptions.ConnectionError as e:
+      logger.error("Brak polaczenia z internetem (proba %d/%d): %s",
+                   prob + 1, retries + 1, e)
+      ...
+      raise BladPolaczenia(f"Brak polaczenia: {url}") from e
+  ```
+- Problem: (1) Wyjątki `requests` (`ConnectionError`, `RequestException` w `:91` i `:109-110`) zawierają w `str(e)` pełny URL wraz z query stringiem z `params` (np. `?api_key=...`, `?token=...` albo `/bot<TOKEN>/...`). Surowe logowanie `url`, `params` i `e` na poziomach `DEBUG`/`ERROR`/`CRITICAL` (oraz w treści `BladPolaczenia`) bez maskowania wycieka klucze API do Cloud Logging. (2) Po wyczerpaniu `retries` metoda zachowuje się niespójnie: dla `ConnectionError` rzuca `BladPolaczenia`, a dla `Timeout` (`:98-103`), `5xx` (`:79-84`) i `429` (`:58-65`) zwraca `None`, wbrew docstringowi (`:39-40`).
+- Pewność: wysoka
+
+### G-rdzen-1-8 · `daily_agent_output._powiadomienie_windows`: command injection w PowerShell 5.1 przez typograficzne cudzysłowy (`’`, `‘`)
+- Status: NAPRAWIONE — PR #156 (tekst toastu przez zmienne środowiskowe, nie wklejany do skryptu PowerShell)
+- Miejsce: src/footstats/daily_agent_output.py:133-149
+- Kod:
+  ```python
+  $n.BalloonTipTitle = '{tytul.replace("'", "''")}'
+  $n.BalloonTipText  = '{tekst.replace("'", "''")}'
+  ...
+  subprocess.Popen(
+      ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
+  ```
+- Problem: W Windows PowerShell 5.1 (`powershell.exe`) znaki Unicode `\u2018` (`‘`), `\u2019` (`’`), `\u201A` (`‚`) i `\u201B` (`‛`) są przez parser traktowane jako ograniczniki łańcucha identyczne z ASCII `'`. Escapowanie wyłącznie `'` sprawia, że dowolny tekst zawierający `’` (częsty w wyjściu LLM lub nazwach drużyn przekazywanych w `tekst`) zamyka literał łańcucha i pozwala wstrzyknąć polecenia PowerShell (albo wywraca skrypt z błędem składni). Dane powinny trafiać do skryptu przez `env=` (`$env:...`), bez interpolacji.
+- Pewność: wysoka
+
+### G-rdzen-1-9 · `daily_agent_output`: `TypeError` przy `kurs=None` wywraca przebieg po zapisie do DB + tworzenie katalogu na imporcie
+- Status: NAPRAWIONE — PR #156 (`(kurs or 0)` w 4 miejscach; `mkdir(parents=True)` przy zapisie zamiast przy imporcie)
+- Miejsce: src/footstats/daily_agent_output.py:25-26, 91, 105, 174, 213
+- Kod:
+  ```python
+  LOGS_DIR = Path(__file__).parent.parent.parent / "logs"
+  LOGS_DIR.mkdir(exist_ok=True)
+  ...
+  f"{z.get('typ','?')}  @{z.get('kurs', 0):.2f}"
+  ```
+- Problem: (1) W czterech miejscach (`:91`, `:105`, `:174`, `:213`) użyto `get('kurs', 0):.2f` bez `or 0`, mimo że sąsiednie pola (`:94`, `:102`) jawnie obsługują `None` (`or 0`). Gdy słownik nogi lub `top3` ma `"kurs": None`, formatowanie rzuca `TypeError: unsupported format string passed to NoneType.__format__`, wywracając `daily_agent` już po zapisie predykcji/kuponu do bazy, ale przed wysyłką Telegrama i podsumowaniem. (2) `LOGS_DIR.mkdir(exist_ok=True)` uruchamia się na imporcie (także w `--dry-run` i testach), bez `parents=True`, co na systemie plików read-only blokuje sam import modułu.
+- Pewność: wysoka
+
+### G-rdzen-1-10 · `weekly_report`: ignoruje `db_path` (łączy się z prod PG), psuje ROI otwartymi/VOID kuponami, miesza userów i cicho połyka błędy
+- Status: ODŁOŻONE — `weekly_report` nie ma wołających w `src/`
+- Miejsce: src/footstats/weekly_report.py:19-51, 76-86, 102
+- Kod:
+  ```python
+  def get_stats_7_dni(db_path: Path = None) -> dict:
+      ...
+      try:
+          with _connect() as conn:
+              rows = conn.execute(
+                  "SELECT status, stake_pln, payout_pln FROM coupons WHERE created_at >= ?",
+                  (cutoff,),
+              ).fetchall()
+      except (OSError, ValueError, RuntimeError):
+          return _empty
+  ```
+- Problem: (1) Parametr `db_path` w `get_stats_7_dni` i `run_weekly_report` nigdy nie jest używany — `_connect()` łączy się z produkcyjnym Postgresem (`DATABASE_URL`), a `run_weekly_report` domyślnie ma `send_telegram=True` (brak `dry_run`), więc wywołanie testowe z `db_path` czyta produkcję i wysyła raport na produkcyjny Telegram. (2) Zapytanie nie filtruje ani `status`, ani `user_id`: stawki otwartych kuponów (`DRAFT`, `ACTIVE`) i `VOID` wchodzą do `total_stake` z zerowym `payout_pln`, zaniżając `roi_pct`, a dane mieszają prywatne kupony wszystkich użytkowników i konta `System`. (3) `except (OSError, ValueError, RuntimeError)` zwraca wyzerowane statystyki bez żadnego logu (ukrywając awarię DB), jednocześnie nie łapiąc `psycopg2.Error`. Dodatkowo `:102` ma na sztywno `model="meta-llama/llama-4-scout-17b-16e-instruct"` zamiast `GROQ_MODEL` z `ai/client.py` (`openai/gpt-oss-120b`).
+- Pewność: wysoka
+
+### G-rdzen-1-11 · `daily_agent_scheduler`: błąd północy w `wait_and_run_final` + brak przerwania i kod wyjścia 0 po awarii `draft`
+- Status: ODŁOŻONE — harmonogram lokalny (`run_daily.bat` wyłączony, potok na Cloud Run Jobs)
+- Miejsce: src/footstats/daily_agent_scheduler.py:39-43, 73-84, 109, 133-137
+- Kod:
+  ```python
+  if result.returncode != 0:
+      print(f"[ERROR] Draft phase failed with code {result.returncode}")
+      return
+  ...
+  final_time = datetime.strptime(final_time_str, "%H:%M").time()
+  while True:
+      now = datetime.now().time()
+      if now >= final_time:
+          ...
+      time.sleep(300)
+  ```
+- Problem: (1) Porównanie samych `datetime.time` bez daty psuje się na przełomie doby: przy nocnym meczu (np. MLS/Liga MX z `next_final.txt = "00:30"`) uruchomienie o `08:15` spełnia `08:15 >= 00:30` i odpala `final` 16 godzin za wcześnie; z kolei przy `final_time = "23:57"` sen `time.sleep(300)` o `23:55` przenosi zegar na `00:00 < 23:57`, gubiąc okno i zawieszając scheduler na ~24h. (2) Awaria `run_draft_phase()` kończy funkcję przez `return` bez wyjątku i bez kodu błędu — w domyślnym trybie `draft-wait-final` (`:133-137`) skrypt i tak uruchamia `wait_and_run_final()` (może wykonać `final` ze starego `next_final.txt`), a cały proces kończy się kodem wyjścia `0`, maskując awarię przed harmonogramem.
+- Pewność: wysoka
+
+### G-rdzen-1-12 · `daily_agent_decision`: brak danych o sędzim domyślnie daje `referee_neutral=True` (+10 pkt gratis w `final`)
+- Status: ODŁOŻONE — `referee_neutral` to logika selekcji (decision score); zmiana wymaga pomiaru. Dziś sygnał sędziego i tak tylko za bramką AF
+- Miejsce: src/footstats/daily_agent_decision.py:39-44, 69-73 (por. src/footstats/core/decision_score.py:111-114)
+- Kod:
+  ```python
+  ctx = {
+      "lineup_ok":            z.get("lineup_ok"),
+      "referee_neutral":      z.get("referee_neutral", True),
+      "lineup_star_penalty":  z.get("lineup_star_penalty", 0),
+  }
+  ```
+- Problem: `core/decision_score.py:111-114` celowo przyznaje `0` punktów przy braku danych o sędzim (`context.get("referee_neutral", False)` → `"Sędzia: brak danych lub kartkowy (0)"`). Oba wrappery w `daily_agent_decision.py` (`:41`, `:71`) nadpisują domyślną wartość na `True`. Ponieważ na produkcji `APISPORTS_ENABLED=0` (a fallback FlashScore w `daily_phases.py:1164-1174` i nogi zwrócone z Groq nie wpisują `referee_neutral`), niemal każdy kandydat/noga bez informacji o sędzim dostaje w fazie `final` niezasłużone `+10` pkt, zawyżając `decision_score` ponad próg `PROG_FINAL = 60`.
+- Pewność: wysoka
+
+### G-rdzen-1-13 · `scrapers/sources/flashscore_source`: 6h TTL cache zamraża niekompletne wyniki dnia, brak `html.unescape`, błędy na `DEBUG`
+- Status: CZĘŚCIOWO — PR #156 (`html.unescape` nazw, błąd źródła na WARNING). Cache 6 h: na Cloud Run kontener jest świeży przy każdym jobie, więc problem tylko lokalnie
+- Miejsce: src/footstats/scrapers/sources/flashscore_source.py:38, 64-66, 82-86, 122-128
+- Kod:
+  ```python
+  CACHE_TTL_SEKUNDY = 6 * 3600  # 6h — wyniki dnia mogą jeszcze dochodzić (mecze trwające)
+  ...
+  except (requests.RequestException, OSError, ValueError, KeyError):
+      log.debug("flashscore.mobi: błąd pobierania/parsowania dla %s", date)
+      return []
+  ...
+  teams_raw = _WZORZEC_TAGOW.sub("", m.group(1))
+  ```
+- Problem: (1) Dla dzisiejszej daty (`offset == 0`) pobranie strony np. o 18:00 zapisuje HTML w cache na 6 godzin — gdy wieczorne rozliczenie (23:00) szuka wyników meczów z 20:45, trafia w stary plik sprzed 18:00 bez `class="fin"` i gubi zakończone mecze. (2) Brak `html.unescape(teams_raw)` zostawia w nazwach encje HTML (`&amp;`, `&#039;`), psując dopasowanie drużyn w `MatchData`. (3) Błędy HTTP (403/429/timeout) są połykane na poziomie `DEBUG` bez treści wyjątku, więc awaria źródła jest niewidoczna w produkcyjnych logach `INFO`.
+- Pewność: wysoka
+
+### G-rdzen-1-14 · `scrapers/kursy.py`: martwe `except` nie łapią błędów Playwrighta, `mkdir` bez `parents=True`, dopasowanie z `/results/` bez daty
+- Status: ODŁOŻONE — `scrapers/kursy.py` wołany tylko z interaktywnego `cli.py`
+- Miejsce: src/footstats/scrapers/kursy.py:38-46, 52, 115-181, 209-241
+- Kod:
+  ```python
+  CACHE_DIR.mkdir(exist_ok=True)
+  ...
+  except (json.JSONDecodeError, KeyError):
+      continue
+  except (json.JSONDecodeError, RuntimeError, OSError) as e:
+      logger.info(f"[Scraper] Błąd: {e}")
+  ```
+- Problem: (1) W pętli scrapowania DOM nie ma parsowania JSON ani słowników — błędy Playwrighta (`playwright.sync_api.Error`, `PWTimeout` z `page.goto()` lub `inner_text()`) dziedziczą bezpośrednio z `Exception` (nie z `RuntimeError`/`OSError`), więc pojedynczy uszkodzony wiersz lub timeout wywraca cały scraper. Ponadto `CACHE_DIR.mkdir(exist_ok=True)` bez `parents=True` rzuca `FileNotFoundError`, gdy katalog nadrzędny `cache/` jeszcze nie istnieje. (2) URL-e `LIGI_BETEXPLORER` wskazują na `/results/` (wszystkie wyniki sezonu), a `szukaj_kursy_meczu` i `najlepszy_kurs_z_cache` dopasowują wyłącznie `(gospodarz, goscie)` bez daty — przy drugim starciu tych samych drużyn w sezonie zwracają kursy innego meczu.
+- Pewność: wysoka
+
+### P-rdzen-1-1 · Przeniesienie komend bota Telegram na webhook w FastAPI ze wspólnym `telegram_notify._send`
+- Status: ODŁOŻONY — webhook wymaga publicznego endpointu i decyzji, czy bot ma wrócić
+- Miejsce: src/footstats/telegram_bot.py:46-75, 162-269
+- Pomysł: Zamiast utrzymywać osobny lokalny daemon Windows z pollingiem i zduplikowaną wysyłką HTTP, dodać w FastAPI endpoint webhooka `POST /api/telegram/webhook` (uwierzytelniany nagłówkiem `X-Telegram-Bot-Api-Secret-Token`) oraz zastąpić `_reply` wspólnym `utils/telegram_notify._send`.
+- Zysk: Usuwa jednocześnie martwy polling (`G-rdzen-1-1`), rozjazd stref czasowych UTC vs CET na noncach `/start` (`G-rdzen-1-2`) oraz brak escapowania HTML / retry plain-text / sprawdzania `r.ok` (`G-rdzen-1-3`). Mierzalne testem integracyjnym webhooka w pytest bez osobnego procesu daemona.
+- Koszt/ryzyko: średni — wymaga jednorazowego `setWebhook` i nowego routera w `api/`, bez zmian w schemacie bazy i GUI.
+
+### P-rdzen-1-2 · Sanityzacja sekretów, guard SSRF i spójny kontrakt błędów w `utils/safe_http.py`
+- Status: ODŁOŻONY — `safe_http` martwy; prościej usunąć niż utwardzać
+- Miejsce: src/footstats/utils/safe_http.py:21-115
+- Pomysł: Wprowadzić w `BezpiecznyHTTP.get()` maskowanie wartości parametrów query i tokenów w URL/wyjątkach przed każdym logiem (wzorem `opisz_blad_bez_tokena`), walidację schematu/hosta (`https://` + odrzucenie prywatnych zakresów i `169.254.169.254`), respektowanie nagłówka `Retry-After` (z górnym capem) przy 429 oraz jawny parametr `raise_on_error: bool = False`.
+- Zysk: Domyka wyciek kluczy API w Cloud Logging i ryzyko SSRF, a dzięki spójnemu kontraktowi pozwala stopniowo zastąpić powielone wywołania `requests.get` w scraperach jedną przetestowaną warstwą. Mierzalne testem jednostkowym weryfikującym brak sekretów z `params`/`url` w przechwyconych logach błędów.
+- Koszt/ryzyko: mały — zmiana lokalna (~40 linii) w jednym pliku, wstecznie kompatybilna.
+
+### P-rdzen-1-3 · Tryb `strict=True` (fail-closed) w `resolve_admin_user_id` dla ścieżek zapisu + jednolity `--dry-run` w narzędziach operacyjnych
+- Status: ODŁOŻONY — decyzja właściciela (fail-closed vs ciągłość joba przy awarii bazy)
+- Miejsce: src/footstats/utils/admin_user.py:24-51, src/footstats/weekly_report.py:76-120, src/footstats/daily_agent_scheduler.py:114-137
+- Pomysł: Dodać w `resolve_admin_user_id` wymóg `is_admin = TRUE` oraz tryb `strict=True` (rzucający wyjątek zamiast cichego `fallback=1`) dla wszystkich ścieżek zapisu (`daily_io`, `bankroll`), usunąć martwy parametr `db_path` z `weekly_report.py` (zamiast myląco łączyć się z prod PG) i dodać flagę `--dry-run` blokującą Telegram/zapisy w `weekly_report.py` i `daily_agent_scheduler.py`.
+- Zysk: Eliminuje klasę cichych zapisów na cudze konto (`user_id=1`) i przypadkowych wysyłek na produkcyjny Telegram podczas lokalnych prób. Mierzalne testami: brak konta `Admin_JG` lub `is_admin=FALSE` przerywa zapis przed mutacją bazy.
+- Koszt/ryzyko: mały — proste zmiany sygnatur i warunku SQL bez migracji bazy.
+
+
+## Tor predykcji — poprawki po weryfikacji (2026-12-24)
+
+| ID | Opis | Status |
+|---|---|---|
+| G-tor-4 | Indeks KROKU 4 trzymał `pred`/`odds` sprzed korekt kadr, sędziego i kontuzji | POTWIERDZONE, NAPRAWIONE w `fix/indeks-po-korektach` |
+| W4 | `roznica_modeli`: „Poisson” z typowanego wyniku, skala 0–1 przy progu 20, pole nie trafiało na nogi | POTWIERDZONE, NAPRAWIONE w `fix/indeks-po-korektach` |
+
+
+## Tor predykcji — druga opinia (2026-12-24)
+
+| ID | Opis | Status |
+|---|---|---|
+| G-tor-1 | Brak `prob_over_25` dawał Under 2.5 = 100% (`quick_picks`) | NAPRAWIONE w `feat/ramie-kursow`; w danych nie wystąpiło (0/173 w terminarzu, 0 w `model_log`) |
+| G-tor-2 | `_bzz_parse_prob`: 0,7% czytane jako 70% | NAPRAWIONE w `feat/ramie-kursow`; w danych nie wystąpiło (0/173) |
+| G-tor-3 | `sily_ligowe` bez minimum na stronę i bez ściągania | OTWARTE — zmiana modelu, DC-MLE ma regularyzację |
+| G-tor-4 | Stare referencje `pred`/`odds` w `indeks` po korektach kadr/kontuzji | NAPRAWIONE — PR #165 |
+| G-tor-5a | Strefa czasowa w oknie 48h | ODRZUCONE — źródło oddaje UTC (173/173 z „Z”), Cloud Run liczy w UTC |
+| G-tor-5b | Próg zmęczenia 72h liczony na pełnych dniach | OTWARTE — dotyka ok. 0,1% meczów (25 z 29 507) |
+| G-tor-6 | BTTS sprzed korekty tau | DUPLIKAT — PR #158, po 01.01 |
+
+
+## cli (2026-12-21)
+
+Przejrzane pliki (4): `src/footstats/cli.py` (813 linii), `src/footstats/dashboard.py` (610 linii), `src/footstats/cli_commands.py` (359 linii), `src/footstats/operator_agent.py` (97 linii).
+Pliki nieprzeczytane: brak.
+
+### G-cli-1 · `_ai_blok_pewniaczki` zapisuje niezweryfikowane predykcje prosto do produkcyjnej bazy Postgres (`predictions`)
+- Status: ODRZUCONE — zapis celowy (ai/analyzer.py:855 docstring); wiersze odds_verified=0 poza ROI/CLV
+- Miejsce: src/footstats/cli_commands.py:122 (wywoływane z src/footstats/cli.py:92, :456, :473)
+- Kod:
+  ```python
+  pg.add_task("", total=None)
+  analiza = ai_analiza_pewniaczki(wyniki_p)
+  _wyswietl_ai_pewniaczki(analiza)
+  ```
+- Problem: `ai_analiza_pewniaczki()` ma domyślny parametr `zapisz_predykcje: bool = True` (`src/footstats/ai/analyzer.py:843`), który uruchamia `_auto_zapisz_backtest()` → `save_prediction()` → `utils.db.connect()` → zapis do produkcyjnego Supabase Postgres (`DATABASE_URL` wczytany z lokalnego `.env` przez `_wczytaj_lub_stworz_env()` w `cli.py:55`). Użytkownik uruchamiający lokalnie CLI (`P` na starcie lub w menu) i naciskający Enter przy domyślnym `default=True` (`cli_commands.py:111`) bez żadnego ostrzeżenia dopisuje wiersze do produkcyjnej tabeli `predictions` — z niezweryfikowanymi kursami LLM (`odds_verified=0`) i bez etapu walidacji słownika typów, co zaśmieca produkcyjną bazę i metryki kalibracji.
+- Pewność: wysoka
+
+### G-cli-2 · `operator_agent` domyślnie zapisuje do prod DB i wysyła Telegrama, a `--dry-run` nie chroni `run_review()` ani powiadomień
+- Status: NAPRAWIONE — PR #160
+- Miejsce: src/footstats/operator_agent.py:40-44, :76-82 (oraz src/footstats/operator/workflow.py:157-171, :209-210)
+- Kod:
+  ```python
+  if phase == "review":
+      reviews = wf.run_review(max_legs=args.max_legs)
+      print(f"Review: {len(reviews)} coupons")
+      return 0
+
+  json_p, md_p = wf.run_full(skip_smoke=args.skip_smoke, dry_run_pipeline=args.dry_run)
+  ```
+- Problem: `load_dotenv()` ładuje lokalny `.env` (z produkcyjnym `DATABASE_URL` i `TELEGRAM_BOT_TOKEN`), a domyślne uruchomienie `python -m footstats.operator_agent` bez flag odpala `--faza full` z `dry_run=False`, zapisując drafty i recenzje w produkcyjnej bazie oraz wysyłając wiadomości na Telegram. Co więcej, nawet podanie `--dry-run` (opisanego w `--help` jako `no DB/Telegram writes`) nie blokuje zapisów ani Telegrama: przy `--only review --dry-run` flaga jest całkiem ignorowana (`run_review()` ma `persist=True` i woła `append_review_to_coupon()` na prod DB + `self._notify()`), a w `run_full(..., dry_run_pipeline=True)` `self.run_review()` także wywoływane jest z domyślnym `persist=True`, a `self._notify()` wysyła powiadomienia Telegram na każdym etapie (`workflow.py:118, 177, 185, 214`).
+- Pewność: wysoka
+
+### G-cli-3 · Opcja `D` (Dashboard) w CLI szuka `dashboard.py` w katalogu głównym repo zamiast w `src/footstats/`
+- Status: NAPRAWIONE — PR #160
+- Miejsce: src/footstats/cli.py:787-789
+- Kod:
+  ```python
+  dash_path = Path(__file__).parents[2] / "dashboard.py"
+  if not dash_path.exists():
+      console.print("[red]Nie znaleziono dashboard.py[/red]")
+  ```
+- Problem: `Path(__file__)` wskazuje `src/footstats/cli.py`, więc `parents[2]` to katalog główny repozytorium, w którym plik `dashboard.py` nie istnieje — właściwa lokalizacja to `src/footstats/dashboard.py` (`Path(__file__).parent / "dashboard.py"`). Opcja `D` w menu CLI jest zawsze martwa i za każdym razem wypisuje komunikat błędu.
+- Pewność: wysoka
+
+### G-cli-4 · `_analiza_kuponu` usuwa kropkę przed lookupem w `TYP_MAP`, przez co `Over2.5` i `Under2.5` nigdy nie dopasowują prawdopodobieństwa ML
+- Status: NAPRAWIONE — PR #160
+- Miejsce: src/footstats/cli_commands.py:297, :307-308
+- Kod:
+  ```python
+  "OVER2.5": "o25", "UNDER2.5": "u25",
+  # ...
+  typ_k = typ.replace(" ", "").replace(".", "").upper()
+  p_model = probs.get(TYP_MAP.get(typ_k))
+  ```
+- Problem: Linia 307 usuwa z wpisanego typu kropkę (`"Over2.5"` → `"OVER25"`, `"Under2.5"` → `"UNDER25"`), podczas gdy klucze w `TYP_MAP` (linia 297) mają kropkę (`"OVER2.5"`, `"UNDER2.5"`). `TYP_MAP.get(typ_k)` zawsze zwraca `None`, więc mimo że pomoc w linii 241 jawnie wymienia `Over2.5` i `Under2.5`, dla obu rynków `p_model` jest zawsze `None`, EV nie jest liczone, a noga wypada z podsumowania `ev_aku`.
+- Pewność: wysoka
+
+### G-cli-5 · `_load_wf_results()` odpytuje produkcyjnego Postgresa o tabelę `wf_results` zapisywaną wyłącznie w lokalnym SQLite — sekcje 7 i 8 dashboardu są martwe
+- Status: NAPRAWIONE — PR #160
+- Miejsce: src/footstats/dashboard.py:45-55 (używane w :402, :477)
+- Kod:
+  ```python
+  sql = "SELECT * FROM wf_results ORDER BY match_date ASC"
+  df = pd.read_sql_query(sql, conn._raw)
+  ...
+  except (OSError, ValueError, KeyError):
+      df = pd.DataFrame()
+  ```
+- Problem: `core/walkforward.py:27-47` zapisuje `wf_results` wyłącznie w lokalnym SQLite (`data/walkforward.db`), celowo odseparowanym od produkcji; produkcyjny schemat Postgresa (`db/schema.py`) tej tabeli nie tworzy. `_load_wf_results()` używa jednak `_conn()` → `utils/db.connect()` (wyłącznie Postgres), więc zapytanie zawsze kończy się błędem braku tabeli (`pandas.errors.DatabaseError`, podklasa `OSError`), który `except` cicho połyka i zamienia na pusty `DataFrame`. Sekcje „Walk-Forward Backtest” i „Accuracy (A/B)” nigdy nie pokazują danych nawet po uruchomieniu wskazanego przez UI polecenia `python -m footstats.core.walkforward --all`.
+- Pewność: wysoka
+
+### G-cli-6 · Sekcja „Bankroll & ROI” dzieli `roi_cum` przez stary indeks po filtrowaniu/sortowaniu i psuje lub wywala `pnl` dla `odds = NULL`
+- Status: NAPRAWIONE — PR #160
+- Miejsce: src/footstats/dashboard.py:182-194
+- Kod:
+  ```python
+  df_curve = df_eval.sort_values("match_date").copy()
+  ...
+  df_curve["pnl"] = df_curve.apply(
+      lambda r: (r["odds"] - 1) * STAWKA if r["tip_correct"] == 1 else -STAWKA, axis=1,
+  )
+  df_curve["roi_cum"]  = df_curve["pnl"].cumsum() / (df_curve.index + 1) / STAWKA * 100
+  ```
+- Problem: (1) `df_eval` pochodzi z filtrowania (`tip_correct.notna()` oraz filtrów ligi/typu w sidebarze) i sortowania bez `reset_index(drop=True)`, więc `df_curve.index` zachowuje oryginalne, nieciągłe i nieposortowane numery wierszy z `df_all` — dzielenie przez `(df_curve.index + 1)` zamiast kolejnego numeru zakładu `1..N` całkowicie zniekształca krzywą `roi_cum` (np. po wybraniu ligi pierwszy zakład o starym indeksie 99 zaniża ROI 100-krotnie). (2) W przeciwieństwie do linii 133 (`dropna(subset=["odds"])`), wiersze bez kursu nie są odfiltrowane: gdy wszystkie `odds` są `NULL` (kolumna `object` z `None`), `r["odds"] - 1` przy `tip_correct == 1` rzuca nieprzechwycony `TypeError`; przy mieszanych `float`/`NaN` przegrana bez kursu odejmuje `-10 PLN`, a wygrana bez kursu daje `NaN` (0 w sumie), systematycznie zaniżając bankroll i P&L.
+- Pewność: wysoka
+
+### G-cli-7 · Dashboard wlicza niezweryfikowane kursy LLM (`odds_verified = 0`) do ROI, krzywej bankrolla i wykresu EV vs P&L
+- Status: NAPRAWIONE — PR #160
+- Miejsce: src/footstats/dashboard.py:37-39 (oraz :132-139, :186-194, :342-358, :540-555)
+- Kod:
+  ```python
+  df = pd.read_sql_query(
+      "SELECT * FROM predictions WHERE match_date >= %s ORDER BY match_date ASC",
+      conn._raw, params=(date_from,),
+  )
+  ```
+- Problem: Zgodnie z `db/schema.py:92-95` wiersze w `predictions` zapisywane przed weryfikacją mają `odds_verified = 0` i przechowują surowy kurs zaproponowany przez Groqa („nie nadaje się do ROI ani CLV”). Podczas gdy `core/clv_tracker.py:125` filtruje już `COALESCE(odds_verified, 0) = 1`, dashboard pobiera wszystkie rekordy i bez żadnego filtra liczy na nich ROI brutto, krzywą bankrolla, pasma kursów oraz EV vs P&L — mieszając zmyślone kursy LLM z prawdziwymi wynikami finansowymi.
+- Pewność: wysoka
+
+### G-cli-8 · Awaryjny `df_tabela` w CLI nie ma kolumn `"Poz."` i `"M"` — każda analiza lub tabela rzuca `KeyError`
+- Status: NAPRAWIONE — PR #160
+- Miejsce: src/footstats/cli.py:143-144 (duplikat w :400-401)
+- Kod:
+  ```python
+  druzyny_min = sorted(set(df_wyniki["gospodarz"]) | set(df_wyniki["goscie"]))
+  df_tabela = pd.DataFrame({"Druzyna": druzyny_min, "Pkt": [0]*len(druzyny_min)})
+  ```
+- Problem: Gdy oficjalne standings są niedostępne i `_generuj_tabele_z_wynikow()` zawiedzie, fallback tworzy `df_tabela` tylko z kolumnami `"Druzyna"` i `"Pkt"`. Natychmiast po tym `ImportanceIndex.analiza()` (`src/footstats/core/importance.py:37-38`: `wiersz["Poz."]`, `wiersz["M"]` — wywoływane w opcjach `1`, `3`, `5`, `6`, `P`, `I`, `J`) oraz `wyswietl_tabele()` (`src/footstats/export/tables.py:48-58`: `Poz.`, `M`, `W`, `R`, `P`, `Bramki`, `+/-`) wywalają sesję nieprzechwyconym `KeyError: 'Poz.'`.
+- Pewność: wysoka
+
+### G-cli-9 · `_conn()` w `dashboard.py` nie łapie `psycopg2.Error` i podwójnie `yield`uje przy wyjątku wewnątrz bloku `with`
+- Status: NAPRAWIONE — PR #160
+- Miejsce: src/footstats/dashboard.py:21-29 (oraz :242, :537)
+- Kod:
+  ```python
+  @contextmanager
+  def _conn():
+      try:
+          with _db.connect() as conn:
+              yield conn
+      except (OSError, ValueError, RuntimeError):
+          yield None
+  ```
+- Problem: (1) `psycopg2.Error` (np. `OperationalError` przy problemie z siecią/hasłem do Supabase lub `PoolError` przy wyczerpaniu puli) nie dziedziczy po `(OSError, ValueError, RuntimeError)` — awaria połączenia zamiast bezpiecznego `yield None` wywraca cały dashboard surowym tracebackiem na starcie (ten sam brak dotyczy `except` w blokach stop-loss `:242` i CLV `:537`). (2) Jeśli któryś z łapanych wyjątków (`OSError`, `ValueError`, `RuntimeError`) wydostanie się z wnętrza bloku `with _conn() as conn:`, Python rzuca go z powrotem w miejsce `yield conn`, blok `except` wykonuje drugie `yield None`, a `@contextmanager` kończy się `RuntimeError: generator didn't stop after throw()`.
+- Pewność: wysoka
+
+### G-cli-10 · Crash `TypeError` w sekcji stop-loss dashboardu, gdy `paused_at` w `agent_state.json` ma wartość `null`
+- Status: NAPRAWIONE — PR #160
+- Miejsce: src/footstats/dashboard.py:231-233
+- Kod:
+  ```python
+  if pause_state.get("paused"):
+      st.error(
+          f"⛔ Agent zapauzowany od `{pause_state.get('paused_at', '?')[:16]}`\n\n"
+  ```
+- Problem: `dict.get('paused_at', '?')` zwraca `'?'` wyłącznie gdy klucza nie ma w słowniku. Gdy `data/agent_state.json` ma `{"paused": true, "paused_at": null}` (`None` jest standardową wartością z `core/bankroll.py:254, 267`), wyrażenie `None[:16]` rzuca `TypeError: 'NoneType' object is not subscriptable`, który nie jest łapany przez `except (ImportError, OSError, RuntimeError):` w linii 242 i wywraca całą zakładkę „Bankroll & ROI”.
+- Pewność: wysoka
+
+### G-cli-11 · `operator_agent.py` zwraca kod wyjścia `0` (sukces), gdy raport JSON z `run_full()` jest nieczytelny lub uszkodzony
+- Status: NAPRAWIONE — PR #160
+- Miejsce: src/footstats/operator_agent.py:84-90
+- Kod:
+  ```python
+  try:
+      rep = json.loads(json_p.read_text(encoding="utf-8"))
+      if rep.get("summary", {}).get("fail", 0) > 0:
+          return 1
+  except (OSError, ValueError, KeyError):
+      pass
+  return 0
+  ```
+- Problem: Błąd odczytu lub parsowania pliku raportu (`OSError`, `JSONDecodeError`/`ValueError`) jest całkowicie wyciszany bez żadnego komunikatu w logu, a proces kończy się kodem `0` (sukces) — ukrywając potencjalne błędy fazy `full` przed skryptem wywołującym. Dodatkowo przy `summary: null` w JSON wyrażenie `rep.get("summary", {}).get("fail", 0)` rzuca nieprzechwycony `AttributeError`.
+- Pewność: wysoka
+
+### G-cli-12 · `cli.py` omija wyłącznik `APISPORTS_ENABLED=0` przy starcie i w opcji `K`, wysyłając zapytania do `api-sports.io`
+- Status: NAPRAWIONE — PR #160
+- Miejsce: src/footstats/cli.py:59-61, :567-572
+- Kod:
+  ```python
+  klucze  = _czytaj_wszystkie_klucze()
+  sources = SourceManager(klucze)
+  sources.waliduj_i_wyswietl()
+  ```
+- Problem: `_czytaj_wszystkie_klucze()` (`src/footstats/config.py:490-497`) zwraca `APISPORTS_KEY` z `.env` bez sprawdzenia `core/apisports_gate.py`, a `SourceManager.waliduj_i_wyswietl()` oraz opcja `K` (`cli.py:569`) od razu wywołują `APIFootball(k).waliduj()` (`GET https://v3.football.api-sports.io/status`). Nawet przy jawnym `APISPORTS_ENABLED=0` w środowisku uruchomienie lokalnego CLI generuje ruch sieciowy do wyłączonego API.
+- Pewność: wysoka
+
+### G-cli-13 · `dashboard.py` wywołuje usunięte w pandas 3.0 `Styler.applymap` (przy braku górnego limitu wersji `pandas>=2.0`)
+- Status: NAPRAWIONE — PR #160
+- Miejsce: src/footstats/dashboard.py:265, :294, :329, :439, :505
+- Kod:
+  ```python
+  }).style.applymap(_color_accuracy, subset=["Accuracy %"]),
+  ```
+- Problem: `pyproject.toml:12` deklaruje `pandas>=2.0` bez górnego ograniczenia `<3.0`. W pandas 3.0 przestarzałe `Styler.applymap` zostało usunięte na rzecz `Styler.map`, więc w świeżym środowisku z pandas 3.x otwarcie 5 z 8 zakładek dashboardu kończy się `AttributeError: 'Styler' object has no attribute 'applymap'`.
+- Pewność: średnia
+
+### P-cli-1 · Wspólna bramka trybu tylko do odczytu dla narzędzi lokalnych (ochrona prod DB i Telegrama)
+- Status: ODŁOŻONY — dry_run operatora (PR #160) pokrywa najgroźniejszy przypadek; wspólna bramka po decyzji o narzędziach lokalnych
+- Miejsce: src/footstats/cli_commands.py:122, src/footstats/operator_agent.py:29-82, src/footstats/dashboard.py:21-29
+- Pomysł: Wymusić bezpieczne domyślne zachowanie wszystkich lokalnych narzędzi: w `cli_commands.py` przekazywać `zapisz_predykcje=False` do `ai_analiza_pewniaczki()`, w `operator_agent.py` propagować `--dry-run` również do `run_review(persist=False)` oraz wyciszać `_notify()` (albo wymagać jawnej flagi `--write` dla zapisów do DB i wysyłki Telegrama), a w `dashboard.py` wyświetlić w sidebarze baner wskazujący aktywny host z `DATABASE_URL` (bez hasła) i tryb read-only.
+- Zysk: Eliminuje ryzyko przypadkowego zaśmiecania produkcyjnego Supabase i wysyłania fałszywych alertów Telegram z laptopa podczas lokalnej analizy lub debugowania; mierzalne testem jednostkowym sprawdzającym `0` zapytań `INSERT`/`UPDATE` i `0` wywołań `send_message` dla `cli_commands` oraz `operator_agent --dry-run`.
+- Koszt/ryzyko: mały — kilkanaście linii w narzędziach lokalnych, zero wpływu na Cloud Run Jobs (`daily_agent`/`evening_agent`).
+
+### P-cli-2 · Rozdzielenie źródeł w `dashboard.py`: prod Postgres (`odds_verified=1` + CLV z kuponów) vs lokalny SQLite `data/walkforward.db`
+- Status: PRZYJĘTY — PR #160 (dashboard_dane: SQLite dla wf_results, odds_verified=1 dla ROI)
+- Miejsce: src/footstats/dashboard.py:21-55, :400-538
+- Pomysł: Przepiąć `_load_wf_results()` na odczyt w trybie `sqlite3` read-only z `WF_DB_PATH` (`core/walkforward.py`) / `wf_runs` (`core/wf_db.py`), w metrykach finansowych z Postgresa dodać filtr `COALESCE(odds_verified, 0) = 1`, a w sekcji CLV udostępnić przełącznik na istniejący `raport_clv_z_kuponow()` (`core/clv_tracker.py:201`), który obejmuje również kupony paper-tradingowe nieobecne w tabeli `predictions`.
+- Zysk: Naprawia dwie martwe zakładki (7 i 8), usuwa zniekształcenie ROI przez niezweryfikowane kursy LLM i daje wgląd w pełne CLV modelu bez pisania nowej logiki domenowej; mierzalne uruchomieniem dashboardu na lokalnym `walkforward.db` i zgodnością liczb CLV/ROI z `core/clv_tracker.py`.
+- Koszt/ryzyko: mały — zmiana ograniczona do lokalnego `dashboard.py`, bez zmian w schemacie bazy.
+
+### P-cli-3 · Usunięcie lokalnej `TYP_MAP` w `_analiza_kuponu` na rzecz wspólnego parsera rynków z `ai/analyzer_helpers.prob_modelu`
+- Status: ODŁOŻONY — sensowne, osobny PR z testem parametrycznym typów
+- Miejsce: src/footstats/cli_commands.py:293-310
+- Pomysł: Zastąpić ręcznie utrzymywany słownik `TYP_MAP` i `typ.replace(".", "")` wywołaniem istniejącej funkcji `prob_modelu(typ, pred)` z `src/footstats/ai/analyzer_helpers.py:55` (przekazując słownik z `p_wygrana`, `p_remis`, `p_przegrana`, `btts`, `over25`, `under25`), która już obsługuje `1/X/2`, `1X/X2/12`, `BTTS`, `BTTS NIE`, `Over 2.5`/`Over2.5`/`Under 2.5`.
+- Zysk: Likwiduje kolejną rozjechaną kopię mapowania nazw rynków (źródło `G-cli-4`) i dodaje spójną obsługę wariantów zapisu (`Over 2.5`, `over2,5`, `BTTS NIE`); mierzalne testem parametrycznym wszystkich typów wypisywanych w pomocy `_analiza_kuponu`.
+- Koszt/ryzyko: mały — podmiana ~15 linii w jednej funkcji lokalnego CLI, bez wpływu na produkcję.
+
+## GUI (`src/footstats/gui/src`) — przegląd 24.12.2026
+
+Wszystkie 12 znalezisk potwierdzone w kodzie. Każda poprawka zachowania poza G-gui-3/6 (testy Pythona)
+ma test GUI, który pada na wersji sprzed zmiany; MarketsPanel bez osobnego testu.
+
+| ID | Znalezisko | Status |
+|---|---|---|
+| G-gui-1 | App/LoginView: po resecie hasła adres zostawał na `/reset-password`, więc po zalogowaniu dalej był ekran logowania | NAPRAWIONE — PR #172: reset i logowanie czyszczą adres (znika też token z historii) |
+| G-gui-2 | SettingsView: zmiana hasła gubiła nowy token z API → wylogowanie przy następnym zapytaniu | NAPRAWIONE — PR #172: token podmieniany |
+| G-gui-3 | Błędne aktualne hasło = 401 = wylogowanie zamiast komunikatu | NAPRAWIONE — PR #172: backend oddaje 403 (sesja jest ważna) |
+| G-gui-4 | `apiFetch` robił `json()` na 204 → dezaktywacja konta kończyła się błędem mimo sukcesu | NAPRAWIONE — PR #172: 204 → `null` |
+| G-gui-5 | Wylogowanie nie czyściło salda i kuponów w pamięci | NAPRAWIONE — PR #172: stan zerowany; dodatkowo spóźnione odpowiedzi starej sesji są pomijane |
+| G-gui-6 | `/matches/analyze` bez `odds` → panel „Wszystkie rynki” miał same kursy z modelu | NAPRAWIONE — PR #172: `build_tips` oddaje `odds` |
+| G-gui-7 | Karta admina: 0,8% pokazywane jako 80% | NAPRAWIONE — PR #172: bez zgadywania ułamka |
+| G-gui-8 | Cudze kupony w rankingu miały przyciski rozliczania i udostępniania | NAPRAWIONE — PR #172: `readOnly` |
+| G-gui-9 | Kreator pokazywał błąd tylko w kroku 5 | NAPRAWIONE — PR #172: baner w każdym kroku, z ponowieniem listy meczów |
+| G-gui-10 | Kreator pokazywał godziny UTC jako polskie | NAPRAWIONE — PR #172: `lib/czas.startMeczu` (Europe/Warsaw) |
+| G-gui-11 | BetBuilder: combo dało się dodać z kursem poprzedniego zestawu; błędy połykane | NAPRAWIONE — PR #172: przycisk czeka na odpowiedź, błąd widoczny (też w MarketsPanel) |
+| G-gui-12 | Ranking: spóźniona odpowiedź nadpisywała nowszą, awaria wyglądała jak pusta lista | NAPRAWIONE — PR #172: odrzucanie starych odpowiedzi + baner błędu |
+
+## Skrypty (`scripts/`) — przegląd 24.12.2026
+
+Przejrzane 13 używanych skryptów; jednorazowe pomiary i `archive/` pominięte.
+
+| ID | Znalezisko | Status |
+|---|---|---|
+| G-scripts-1 | `settle_coupons.py`: `--days` nic nie zawęża, domyślnie zapis | CZĘŚCIOWO — PR #173: poprawiony opis; domyślny zapis zostaje, bo to udokumentowana komenda ręczna |
+| G-scripts-2 | `accuracy_report.py`: ROI liczyło ACTIVE i VOID | NAPRAWIONE — PR #173 |
+| G-scripts-3 | `calibration_monitor.py`: próg 65 gubił typy 65–69% | NAPRAWIONE — PR #173; na prod werdykt „włącz” (60,3%, n=63) zmienił się na „nie warto” (54,6%, n=130; ogół 55,4%) |
+| G-scripts-4 | `calibration_monitor.py`: kupony wielonogowe Systemu w wyniku SINGLE | NAPRAWIONE — PR #173 (3 kupony na prod); wzór zysku bez zmian, zgadza się z `payout_pln` |
+| G-scripts-5 | `stan_uczenia.py`: przewaga nad kursem bez filtra konta | NAPRAWIONE — PR #173 (na prod dziś bez wpływu) |
+| G-scripts-6 | `clv_raport.py`: CLV z kuponów wszystkich kont | NAPRAWIONE — PR #173 |
+| G-scripts-7 | `accuracy_report.py` czyta lokalny SQLite | ODRZUCONE — tak ma być (dane backtestu); raport pisze to teraz wprost |
+| G-scripts-8 | `preflight_footstats.py`: PASS bez bazy, z kluczem „changeme” | NAPRAWIONE — PR #173; brak konta admina i Telegram to ostrzeżenia. `sanity_check.py` bez zmian |
+
+## Recenzja nocnych zmian (24.12)
+
+| Id | Uwaga | Status |
+|---|---|---|
+| G-noc-1 | Alarm pyta o kolumny cienia, zanim utworzy je job | BEZ ZMIAN — #171 scalamy dopiero po potwierdzeniu kolumn w bazie |
+| G-noc-2 | Draft przekracza 120 s | NAPRAWIONE — PR #177 (504 potwierdzone w logach 18–20.12) |
+| G-noc-3 | Fałszywy alarm cienia w dzień samych pucharów | NAPRAWIONE — PR #171, okno 72 h |
+| G-noc-4 | Dolewka dubluje mecz po zmianie pisowni klubu | NAPRAWIONE — PR #177 |
+| G-noc-5 | Brak konta admina wywraca preflight operatora | NAPRAWIONE — PR #175 |
+| G-noc-6 | Brak konta przerywa także `--dry-run` | NAPRAWIONE — PR #175 |
+| G-noc-7 | `_zapisz_kupon_do_db` nie łapie `BrakKontaAdmina` | NAPRAWIONE — PR #175 |
+| G-noc-8 | Preflight nie sprawdza praw admina | NAPRAWIONE — PR #175 |

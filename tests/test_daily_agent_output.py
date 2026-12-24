@@ -127,19 +127,21 @@ def windows(monkeypatch):
 def test_powiadomienie_odpala_powershell(monkeypatch, windows):
     zebrane = {}
     monkeypatch.setattr(subprocess, "Popen",
-                        lambda cmd, **k: zebrane.update(cmd=cmd))
+                        lambda cmd, **k: zebrane.update(cmd=cmd, env=k.get("env")))
     dao._powiadomienie_windows("Tytul", "Tresc")
     assert zebrane["cmd"][0] == "powershell"
-    assert "Tytul" in zebrane["cmd"][-1]
+    assert zebrane["env"]["FOOTSTATS_TOAST_TYTUL"] == "Tytul"
 
 
 def test_powiadomienie_escapuje_apostrof(monkeypatch, windows):
-    """Apostrof w nazwie druzyny nie moze rozwalic skryptu PowerShell."""
+    """Apostrof w nazwie druzyny nie moze rozwalic skryptu PowerShell —
+    tekst idzie przez zmienna srodowiskowa, nie do tresci skryptu."""
     zebrane = {}
     monkeypatch.setattr(subprocess, "Popen",
-                        lambda cmd, **k: zebrane.update(cmd=cmd))
+                        lambda cmd, **k: zebrane.update(cmd=cmd, env=k.get("env")))
     dao._powiadomienie_windows("Nott'm Forest", "kupon")
-    assert "Nott''m Forest" in zebrane["cmd"][-1]
+    assert "Nott" not in zebrane["cmd"][-1]
+    assert zebrane["env"]["FOOTSTATS_TOAST_TYTUL"] == "Nott'm Forest"
 
 
 def test_brak_powershell_nie_przerywa_pipeline(monkeypatch, windows):

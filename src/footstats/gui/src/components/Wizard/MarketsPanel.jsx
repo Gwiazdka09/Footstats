@@ -5,12 +5,14 @@ import { ChevronDown } from 'lucide-react';
 const MarketsPanel = ({ apiFetch, match, selections, onSelectTip }) => {
   const [grupy, setGrupy] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [blad, setBlad] = useState(false);
   const [collapsed, setCollapsed] = useState({});
 
   useEffect(() => {
     let alive = true;
     (async () => {
       setLoading(true);
+      setBlad(false);
       try {
         const res = await apiFetch('/markets/catalog', {
           method: 'POST',
@@ -22,7 +24,9 @@ const MarketsPanel = ({ apiFetch, match, selections, onSelectTip }) => {
           }),
         });
         if (alive) setGrupy(res.grupy || []);
-      } catch { /* cichy fallback */ } finally {
+      } catch {
+        if (alive) setBlad(true);
+      } finally {
         if (alive) setLoading(false);
       }
     })();
@@ -39,6 +43,11 @@ const MarketsPanel = ({ apiFetch, match, selections, onSelectTip }) => {
         </span>
         {loading && <span className="text-xs text-slate-600">Liczenie…</span>}
       </div>
+      {blad && (
+        <p role="alert" className="mb-2 text-xs" style={{ color: 'var(--accent-secondary)' }}>
+          Nie udało się pobrać rynków — otwórz panel ponownie.
+        </p>
+      )}
       <div className="space-y-3">
         {(grupy || []).map((g) => {
           const isCollapsed = collapsed[g.grupa];

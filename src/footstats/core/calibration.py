@@ -23,6 +23,7 @@ import sqlite3
 
 import psycopg2
 
+from footstats.utils.admin_user import resolve_system_user_id
 from footstats.utils.db import connect as _connect
 
 log = logging.getLogger(__name__)
@@ -46,13 +47,17 @@ FORMA_LOOKBACK        = 3
 
 
 def _last_coupon_statuses(n: int) -> list[str]:
-    """Zwraca statusy ostatnich n rozliczonych kuponów (WON/LOST), od najnowszego."""
+    """Statusy ostatnich n rozliczonych kuponów Systemu (WON/LOST), od najnowszego.
+
+    Tylko kupony Systemu: w tej samej tabeli leżą dzienniki użytkowników, a ich
+    wygrane i przegrane nic nie mówią o formie modelu.
+    """
     try:
         with _connect() as conn:
             rows = conn.execute(
-                "SELECT status FROM coupons WHERE status IN ('WON','LOST')"
+                "SELECT status FROM coupons WHERE status IN ('WON','LOST') AND user_id = ?"
                 " ORDER BY created_at DESC, id DESC LIMIT ?",
-                (n,),
+                (resolve_system_user_id(), n),
             ).fetchall()
         return [r["status"] for r in rows]
     except _BLEDY_BAZY as e:
@@ -94,22 +99,10 @@ def get_stake_multiplier(n: int = LOOKBACK_N) -> float:
         return forma
 
     # Fallback: hit-rate na ostatnich n kuponach
-    try:
-        with _connect() as conn:
-            rows = conn.execute(
-                "SELECT status FROM coupons WHERE status IN ('WON','LOST')"
-                " ORDER BY created_at DESC, id DESC LIMIT ?",
-                (n,),
-            ).fetchall()
-    except _BLEDY_BAZY as e:
-        log.warning("get_stake_multiplier: brak dostępu do bazy (%s) — mnożnik neutralny", e)
+    statuses = _last_coupon_statuses(n)
+    if not statuses:
         return MULTIPLIER_NEUTRAL
-
-    if not rows:
-        return MULTIPLIER_NEUTRAL
-
-    won      = sum(1 for r in rows if r["status"] == "WON")
-    hit_rate = won / len(rows)
+    hit_rate = statuses.count("WON") / len(statuses)
 
     if hit_rate > HIGH_THRESHOLD:
         return MULTIPLIER_HIGH
@@ -124,8 +117,9 @@ def calibration_summary(n: int = LOOKBACK_N) -> dict:
         with _connect() as conn:
             rows = conn.execute(
                 "SELECT status, stake_pln, payout_pln, roi_pct FROM coupons"
-                " WHERE status IN ('WON', 'LOST') ORDER BY created_at DESC LIMIT ?",
-                (n,),
+                " WHERE status IN ('WON', 'LOST') AND user_id = ?"
+                " ORDER BY created_at DESC, id DESC LIMIT ?",
+                (resolve_system_user_id(), n),
             ).fetchall()
     except _BLEDY_BAZY as e:
         log.warning("calibration_summary: brak dostępu do bazy (%s) — podsumowanie pominięte", e)

@@ -11,7 +11,7 @@ const parsujWyplate = (tekst) => {
   return Number.isFinite(n) && n >= 0 ? n : undefined;
 };
 
-const HistoryCouponRow = ({ c, apiFetch, onRefresh }) => {
+const HistoryCouponRow = ({ c, apiFetch, onRefresh, readOnly = false }) => {
   const [expanded, setExpanded] = useState(false);
   const [shared, setShared] = useState(!!c.shared);
   const [sharing, setSharing] = useState(false);
@@ -22,9 +22,9 @@ const HistoryCouponRow = ({ c, apiFetch, onRefresh }) => {
   const isLost = ['LOST', 'LOSE'].includes(c.status);
   const isVoid = c.status === 'VOID';
   const isManual = c.kupon_type === 'manual';
-  const isManualActive = c.status === 'ACTIVE' && isManual;
+  const isManualActive = !readOnly && c.status === 'ACTIVE' && isManual;
   // WON -> WON z kwotą: backend dopuszcza korektę samej wypłaty (i ROI).
-  const isManualWon = c.status === 'WON' && isManual;
+  const isManualWon = !readOnly && c.status === 'WON' && isManual;
   const legs = c.legs || [];
   const wonCount = legs.filter(l => l.leg_won === true).length;
   const lostCount = legs.filter(l => l.leg_won === false).length;
@@ -112,14 +112,14 @@ const HistoryCouponRow = ({ c, apiFetch, onRefresh }) => {
             <p className="text-xs text-slate-500 uppercase tracking-widest">Wypłata</p>
             <p className={`font-bold ${isWon ? 'text-emerald-400' : 'text-slate-500'}`}>{c.payout_pln ? `${c.payout_pln} PLN` : '---'}</p>
           </div>
-          <button
+          {!readOnly && <button
             onClick={toggleShare}
             disabled={sharing}
             title={shared ? 'Cofnij udostępnienie' : 'Udostępnij na liście Najlepsi typerzy'}
             className={`p-2 rounded-lg transition-colors ${shared ? 'text-indigo-400 bg-indigo-500/10' : 'text-slate-500 hover:text-indigo-400 hover:bg-white/5'}`}
           >
             <Share2 size={16} />
-          </button>
+          </button>}
           {legs.length > 0 && (
             <ChevronRight size={16} className={`text-slate-600 transition-transform ${expanded ? 'rotate-90' : ''}`} />
           )}
