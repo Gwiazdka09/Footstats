@@ -131,9 +131,12 @@ def _wykryj_model_source() -> str:
     if use_poisson in ("0", "false", "False"):
         return "bzzoiro-ml"  # escape-hatch OFF → quick_picks pomija Poisson (schema mismatch)
     try:
-        from footstats.data.historical_loader import load_cached
-        df = load_cached()
-        return "poisson-dc" if df is not None and len(df) else "bzzoiro-ml"
+        import pandas as pd
+
+        from footstats.data.historical_loader import sciezka_pelnego
+        # Jedna kolumna wystarcza: pelne `load_cached` robi za chwile quick_picks,
+        # a drugie wczytanie zjadalo limit czasu i pamiec kontenera.
+        return "poisson-dc" if len(pd.read_parquet(sciezka_pelnego(), columns=["date"])) else "bzzoiro-ml"
     except (OSError, ValueError, ImportError, KeyError):
         return "bzzoiro-ml"
 
@@ -259,7 +262,8 @@ def generuj_system_draft(dni: int = 2, dry_run: bool = True) -> dict:
             fixtures_source = "api-football-fallback"
 
         model_source = _wykryj_model_source()
-        wyniki = szybkie_pewniaczki_2dni(klient, prog=AGENT_KANDYDAT_PROG, godziny=dni * 24)
+        wyniki = szybkie_pewniaczki_2dni(klient, prog=AGENT_KANDYDAT_PROG, godziny=dni * 24,
+                                         cien=False)  # draft nie pisze do `model_log`
 
         if fixtures_source != "bzzoiro" and not wyniki:
             log.warning(

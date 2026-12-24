@@ -241,6 +241,8 @@ def siec(monkeypatch):
     monkeypatch.setattr(bz.time, "sleep", lambda s: stan["spanie"].append(s))
     monkeypatch.setattr(bz, "_cache_get", lambda k: None)
     monkeypatch.setattr(bz, "_cache_set", lambda k, v: None)
+    # Odpowiedzi leca z kolejki, wiec rynki musza isc po kolei.
+    monkeypatch.setattr(bz, "_BZZ_WATKI_KURSOW", 1)
     return stan
 
 
@@ -696,3 +698,21 @@ def test_get_nie_spi_po_ostatniej_probie(monkeypatch):
     monkeypatch.setattr(bz.requests, "get", boom)
     assert BzzoiroClient("k")._get("/x") is None
     assert spania == [1, 2]
+
+
+def test_kursy_rownolegle_nie_mieszaja_rynkow(monkeypatch):
+    """Rynki ida naraz; bariera pada, gdy wroca do pobierania po kolei."""
+    import threading
+
+    bariera = threading.Barrier(3, timeout=5)
+    odpowiedzi = dict(zip(("1x2", "over_under_25", "btts"), _KURSY_7))
+
+    def fake_get(self, path, params=None):
+        bariera.wait()
+        return odpowiedzi[params["market"]].json()
+
+    monkeypatch.setattr(BzzoiroClient, "_get", fake_get)
+
+    assert BzzoiroClient("k")._kursy_konsensusu({7}) == {
+        7: {"home": 2.1, "draw": 3.4, "away": 3.6,
+            "over_2_5": 1.9, "under_2_5": 1.95, "btts": 1.8}}

@@ -86,6 +86,7 @@ def szybkie_pewniaczki_2dni(
     prog: float = PEWNIACZEK_PROG,
     godziny: int = 48,
     df_mecze: object = None,
+    cien: bool = True,
 ) -> list:
     """
     Skanuje nadchodzace mecze (domyslnie 48h) z Bzzoiro ML.
@@ -97,6 +98,7 @@ def szybkie_pewniaczki_2dni(
         bzzoiro  – klient BzzoiroClient
         prog     – minimalny prog pewnosci (domyslnie 75%)
         godziny  – horyzont czasowy w godzinach (domyslnie 48)
+        cien     – licz DC-MLE do dziennika (nie wplywa na typy)
 
     Zwraca liste slownikow z pewniaczkami + ocena Scout Bota.
     """
@@ -305,7 +307,7 @@ def szybkie_pewniaczki_2dni(
         _w_rynek = None
         # Odmarzowione kursy — zawsze do `model_log` (obserwacja), do blendu tylko za flaga.
         _arm_kursy = prob_z_kursow(odds)
-        _arm_dcmle = _cien_dc_mle(g, a, df_mecze)
+        _arm_dcmle = _cien_dc_mle(g, a, df_mecze) if cien else None
         if df_mecze is not None:
             try:
                 from footstats.core.poisson import predict_match

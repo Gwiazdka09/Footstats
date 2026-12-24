@@ -65,7 +65,9 @@ _LONG_RUNNING_PATHS = {"/api/coupons/settle", "/api/cron/settle", "/api/cron/dra
                        # Rzadko trwa >10 s → 504 → fałszywy alarm Schedulera
                        # DEADLINE_EXCEEDED (11.10, 20.10, 4.11).
                        "/api/cron/raport-dzienny"}
-_LONG_RUNNING_TIMEOUT = 120.0
+# 170 s: tuż pod deadline Schedulera (180 s). Przy 120 s draft z 18-20.12 dostał trzy
+# razy 504, a wątek kończył zapis kuponów dopiero przy następnym żądaniu (2,5 h później).
+_LONG_RUNNING_TIMEOUT = 170.0
 
 
 class _TimeoutMiddleware(BaseHTTPMiddleware):
