@@ -46,6 +46,7 @@ def tmp_db(tmp_path, monkeypatch):
     conn.execute("""
         CREATE TABLE coupons (
             id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id    INTEGER DEFAULT 2,
             created_at TEXT DEFAULT (datetime('now')),
             status     TEXT,
             stake_pln  REAL,
@@ -58,6 +59,7 @@ def tmp_db(tmp_path, monkeypatch):
 
     import footstats.core.calibration as cal_mod
     monkeypatch.setattr(cal_mod, "_connect", lambda: _SQLiteConn(db_path))
+    monkeypatch.setattr(cal_mod, "resolve_system_user_id", lambda: 2)
     yield db_path
 
 
@@ -165,3 +167,19 @@ def test_awaria_bazy_daje_neutralny_mnoznik_i_ostrzezenie(monkeypatch, caplog, b
         assert calibration._last_coupon_statuses(3) == []
         assert calibration.calibration_summary()["multiplier"] == calibration.MULTIPLIER_NEUTRAL
     assert any("brak dostępu do bazy" in r.getMessage() for r in caplog.records)
+
+
+def test_kupony_uzytkownikow_nie_ruszaja_stawki_systemu(tmp_db):
+    _insert(tmp_db, [("WON", 5, 50), ("LOST", 5, -100), ("WON", 5, 50)])
+    conn = sqlite3.connect(tmp_db)
+    conn.executemany("INSERT INTO coupons (user_id, status) VALUES (?, 'LOST')", [(7,)] * 5)
+    conn.commit()
+    conn.close()
+    assert get_stake_multiplier() == MULTIPLIER_NEUTRAL
+    assert calibration_summary()["n"] == 3
+
+
+def test_brak_konta_systemu_daje_mnoznik_neutralny(tmp_db, monkeypatch):
+    _insert(tmp_db, [("LOST", 5, -100)] * 5)
+    monkeypatch.setattr("footstats.core.calibration.resolve_system_user_id", lambda: None)
+    assert get_stake_multiplier() == MULTIPLIER_NEUTRAL
