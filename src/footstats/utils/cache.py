@@ -114,9 +114,10 @@ def uniewaznij_cache(prefiks: str) -> int:
             "uniewaznij_cache wymaga niepustego prefiksu — pusty skasowalby "
             "caly cache, w tym drogie wpisy API-Football"
         )
-    do_usuniecia = [k for k in _RAM_CACHE if k.startswith(prefiks)]
-    for k in do_usuniecia:
-        del _RAM_CACHE[k]
+    with _RAM_LOCK:
+        do_usuniecia = [k for k in _RAM_CACHE if k.startswith(prefiks)]
+        for k in do_usuniecia:
+            del _RAM_CACHE[k]
     if do_usuniecia:
         log.debug("Cache: uniewazniono %d wpisow o prefiksie %r",
                   len(do_usuniecia), prefiks)
@@ -126,10 +127,11 @@ def uniewaznij_cache(prefiks: str) -> int:
 def _ram_cache_cleanup(ttl_minutes: int = 60):
     """Remove expired entries from RAM cache."""
     now = datetime.now()
-    expired = [k for k, v in _RAM_CACHE.items()
-               if (now - v["ts"]).total_seconds() > ttl_minutes * 60]
-    for k in expired:
-        del _RAM_CACHE[k]
+    with _RAM_LOCK:
+        expired = [k for k, v in _RAM_CACHE.items()
+                   if (now - v["ts"]).total_seconds() > ttl_minutes * 60]
+        for k in expired:
+            del _RAM_CACHE[k]
     if expired:
         console.print(f"[dim]RAM Cache cleanup: removed {len(expired)} expired entries[/dim]")
 
