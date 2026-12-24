@@ -60,3 +60,8 @@ def test_log_nie_zawiera_calego_conn_stringa() -> None:
         goly = linia.strip()
         if goly.startswith("echo") or goly.startswith("printf"):
             assert "$DB_URL" not in goly, f"conn string w logu: {goly}"
+
+
+def test_brak_backupu_nie_konczy_sie_na_zielono() -> None:
+    """Pominięta kopia z kodem 0 wygląda w Actions tak samo jak udana."""
+    assert "exit 0" not in SKRYPT.read_text(encoding="utf-8")

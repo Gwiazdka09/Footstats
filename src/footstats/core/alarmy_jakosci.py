@@ -134,10 +134,25 @@ def sprawdz_jakosc(conn) -> tuple[list[str], dict]:
 
     tn_wiersz = conn.execute(
         "SELECT COUNT(*) AS n,"
-        " COUNT(absencje_pewne_home) + COUNT(absencje_pewne_away) AS tn"
+        " COUNT(absencje_pewne_home) + COUNT(absencje_pewne_away) AS tn,"
+        " SUM(CASE WHEN model_source = 'poisson-dc' THEN 1 ELSE 0 END) AS pois,"
+        " COUNT(p_dcmle_home) AS z_dcmle, COUNT(p_kursy_home) AS z_kursy"
         " FROM model_log WHERE created_at > NOW() - INTERVAL '72 hours'"
     ).fetchone()
     n72, team_news = _liczba(tn_wiersz, "n"), _liczba(tn_wiersz, "tn")
+
+    # Cień (DC-MLE, kursy) nie wpływa na typy, więc jego śmierci nie widać nigdzie
+    # indziej — a pomiar przełączenia ramienia potrzebuje 400 kompletnych wierszy.
+    # Okno 72 h, bo w dzień samych pucharów DC-MLE słusznie milczy (pary z dwóch lig).
+    z_dcmle, z_kursy = _liczba(tn_wiersz, "z_dcmle"), _liczba(tn_wiersz, "z_kursy")
+    if _liczba(tn_wiersz, "pois") >= MIN_OCEN_POISSONA_LAMBDA:
+        martwe = [nazwa for nazwa, ile in (("DC-MLE", z_dcmle), ("kursy", z_kursy)) if ile == 0]
+        if martwe:
+            powody.append(
+                f"cień modelu nie zapisuje się do dziennika ({', '.join(martwe)}):"
+                f" 0 z {n72} ocen w 72h"
+            )
+
     # Wyłączony kanał to decyzja, nie awaria. 01.12.2026 FotMob postawił Cloudflare
     # Turnstile (401/403) — flagę zgaszono, a alarm wyjący codziennie o tym samym
     # zagłuszałby resztę. Flaga musi być spójna w API i obu jobach (docstring
@@ -170,6 +185,8 @@ def sprawdz_jakosc(conn) -> tuple[list[str], dict]:
         "oceny_24h": n24,
         "pokrycie_poissona": round(pokrycie, 3) if pokrycie is not None else None,
         "poisson_z_lambda": pois_lambda,
+        "cien_dcmle": z_dcmle,
+        "cien_kursy": z_kursy,
         "oceny_72h": n72,
         "team_news_72h": team_news,
         "team_news_wlaczony": team_news_wlaczony,
