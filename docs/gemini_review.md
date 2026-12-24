@@ -2420,3 +2420,18 @@ ma test GUI, który pada na wersji sprzed zmiany; MarketsPanel bez osobnego test
 | G-gui-10 | Kreator pokazywał godziny UTC jako polskie | NAPRAWIONE — PR #172: `lib/czas.startMeczu` (Europe/Warsaw) |
 | G-gui-11 | BetBuilder: combo dało się dodać z kursem poprzedniego zestawu; błędy połykane | NAPRAWIONE — PR #172: przycisk czeka na odpowiedź, błąd widoczny (też w MarketsPanel) |
 | G-gui-12 | Ranking: spóźniona odpowiedź nadpisywała nowszą, awaria wyglądała jak pusta lista | NAPRAWIONE — PR #172: odrzucanie starych odpowiedzi + baner błędu |
+
+## Skrypty (`scripts/`) — przegląd 24.12.2026
+
+Przejrzane 13 używanych skryptów; jednorazowe pomiary i `archive/` pominięte.
+
+| ID | Znalezisko | Status |
+|---|---|---|
+| G-scripts-1 | `settle_coupons.py`: `--days` nic nie zawęża, domyślnie zapis | CZĘŚCIOWO — PR #173: poprawiony opis; domyślny zapis zostaje, bo to udokumentowana komenda ręczna |
+| G-scripts-2 | `accuracy_report.py`: ROI liczyło ACTIVE i VOID | NAPRAWIONE — PR #173 |
+| G-scripts-3 | `calibration_monitor.py`: próg 65 gubił typy 65–69% | NAPRAWIONE — PR #173; na prod werdykt „włącz” (60,3%, n=63) zmienił się na „nie warto” (54,6%, n=130; ogół 55,4%) |
+| G-scripts-4 | `calibration_monitor.py`: kupony wielonogowe Systemu w wyniku SINGLE | NAPRAWIONE — PR #173 (3 kupony na prod); wzór zysku bez zmian, zgadza się z `payout_pln` |
+| G-scripts-5 | `stan_uczenia.py`: przewaga nad kursem bez filtra konta | NAPRAWIONE — PR #173 (na prod dziś bez wpływu) |
+| G-scripts-6 | `clv_raport.py`: CLV z kuponów wszystkich kont | NAPRAWIONE — PR #173 |
+| G-scripts-7 | `accuracy_report.py` czyta lokalny SQLite | ODRZUCONE — tak ma być (dane backtestu); raport pisze to teraz wprost |
+| G-scripts-8 | `preflight_footstats.py`: PASS bez bazy, z kluczem „changeme” | NAPRAWIONE — PR #173; brak konta admina i Telegram to ostrzeżenia. `sanity_check.py` bez zmian |
