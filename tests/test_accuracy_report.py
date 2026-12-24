@@ -92,3 +92,16 @@ def test_report_per_typ_runs(mem_conn, capsys):
     # Should not raise, prints something
     out = capsys.readouterr().out
     assert "=" in out
+
+
+def test_roi_liczy_tylko_rozliczone_kupony(mem_conn, capsys):
+    """Otwarty kupon nie ma wypłaty, więc wchodził do ROI jak przegrany."""
+    from scripts.accuracy_report import report_coupon_summary
+
+    mem_conn.executemany(
+        "INSERT INTO coupons (status, stake_pln, payout_pln) VALUES (?,?,?)",
+        [("WON", 10.0, 25.0), ("LOST", 10.0, None), ("ACTIVE", 100.0, None), ("VOID", 50.0, None)])
+
+    report_coupon_summary(mem_conn)
+
+    assert "+25.0%" in capsys.readouterr().out

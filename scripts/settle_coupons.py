@@ -9,8 +9,8 @@ Użycie:
     python scripts/settle_coupons.py [--days 3] [--dry]
 
 Opcje:
-    --days N   ile dni wstecz sprawdzać (domyślnie 3)
-    --dry      test bez zmian w bazie (domyślnie False)
+    --days N   NIE zawęża: rozliczane są WSZYSTKIE kupony ACTIVE (zostaje dla zgodności)
+    --dry      test bez zmian w bazie; BEZ tej flagi skrypt zapisuje w bazie z DATABASE_URL
 """
 
 import sys
@@ -25,7 +25,7 @@ def main():
         "--days",
         type=int,
         default=3,
-        help="Ile dni wstecz sprawdzać (domyślnie 3)",
+        help="Bez wpływu na zakres — rozliczane są wszystkie kupony ACTIVE",
     )
     parser.add_argument(
         "--dry",
@@ -37,7 +37,7 @@ def main():
 
     from footstats.core.coupon_settlement import settle_active_coupons
 
-    print(f"\n[CouponSettler] Rozliczanie kuponów sprzed {args.days} dni...")
+    print("\n[CouponSettler] Rozliczanie wszystkich kuponów ACTIVE...")
     if args.dry:
         print("[CouponSettler] Uruchomienie w trybie DRY-RUN (bez zmian)\n")
 

@@ -37,12 +37,14 @@ from footstats.utils.db import connect  # noqa: E402
 
 
 def _pobierz(dni: int) -> list:
+    """Kupony Systemu: ceny wpisane ręcznie przez ludzi nie mówią nic o naszych kursach."""
     prog = (datetime.now() - timedelta(days=dni)).strftime("%Y-%m-%d")
     with connect() as con:
         wiersze = con.execute(
             """SELECT id, status, match_date_first, legs_json FROM coupons
                WHERE status IN ('WON','LOST','PARTIAL')
                  AND match_date_first >= ?
+                 AND user_id = (SELECT id FROM users WHERE username = 'System')
                ORDER BY match_date_first""",
             (prog,),
         ).fetchall()

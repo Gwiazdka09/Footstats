@@ -1,4 +1,8 @@
-"""scripts/accuracy_report.py — hit-rate report per liga, typ, confidence band, source."""
+"""scripts/accuracy_report.py — hit-rate report per liga, typ, confidence band, source.
+
+Czyta WYŁĄCZNIE lokalny SQLite (dane backtestu). Produkcję mierzą
+`calibration_monitor.py` i `stan_uczenia.py`.
+"""
 from __future__ import annotations
 
 import sqlite3
@@ -7,6 +11,8 @@ from pathlib import Path
 from typing import Any
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+
+_ROZLICZONE = ("WON", "WIN", "LOST", "LOSE")
 
 DB_PATH = Path(__file__).parents[1] / "data" / "footstats_backtest.db"
 
@@ -143,8 +149,10 @@ def report_coupon_summary(conn: sqlite3.Connection) -> None:
         st, cnt = r["status"], r["cnt"]
         stake = r["stake"] or 0.0
         payout = r["payout"] or 0.0
-        total_stake += stake
-        total_payout += payout
+        # ACTIVE nie ma jeszcze wypłaty, a VOID to zwrot — wliczone udawały przegrane.
+        if st in _ROZLICZONE:
+            total_stake += stake
+            total_payout += payout
         data.append((st, cnt, f"{stake:.1f} PLN", f"{payout:.1f} PLN"))
     _table(data, ["Status", "Count", "Stake", "Payout"])
     roi = (total_payout - total_stake) / total_stake * 100 if total_stake > 0 else 0
@@ -154,6 +162,7 @@ def report_coupon_summary(conn: sqlite3.Connection) -> None:
 
 
 def main() -> None:
+    print(f"Źródło: lokalny SQLite {DB_PATH} (nie produkcja)")
     with _connect() as conn:
         report_overall(conn)
         report_per_liga(conn)
