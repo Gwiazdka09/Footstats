@@ -73,12 +73,12 @@ def _check_admin_user() -> tuple[bool, str]:
         from footstats.utils.db import connect
 
         name = get_operator_admin_username()
-        # Bez `resolve_admin_user_id`: przy awarii oddaje ono domyślne 1, czyli „OK”.
         with connect() as conn:
             row = conn.execute(
-                "SELECT id FROM users WHERE username = ? AND is_active = TRUE", (name,)).fetchone()
+                "SELECT id FROM users WHERE username = ? AND is_active = TRUE"
+                " AND is_admin = TRUE", (name,)).fetchone()
         if not row:
-            return False, f"Brak aktywnego konta {name}"
+            return False, f"Brak aktywnego konta {name} z prawami admina"
         uid = row["id"]
         return True, f"{name} ? user_id={uid}"
     except Exception as e:

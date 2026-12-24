@@ -138,6 +138,7 @@ def test_kupon_LLM_tez_niesie_lige(monkeypatch):
 
     monkeypatch.setattr(db, "connect", lambda *a, **k: _Conn())
     monkeypatch.setattr(ct, "save_coupon", lambda **kw: zapisane.append(kw) or 1)
+    monkeypatch.setattr("footstats.utils.admin_user.resolve_admin_user_id", lambda: 1)
     monkeypatch.setattr(ct, "init_coupon_tables", lambda: None)
     monkeypatch.setattr(ct, "get_draft_today", lambda *a, **k: None, raising=False)
     monkeypatch.setattr(ct, "promote_to_active", lambda *a, **k: None, raising=False)
