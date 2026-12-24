@@ -2458,3 +2458,7 @@ Przejrzane 13 używanych skryptów; jednorazowe pomiary i `archive/` pominięte.
 | G-draft-3 | Zbyt szerokie `except` przy zapisie kuponu | NAPRAWIONE — PR #175 |
 | G-nazwy-1 | „San Luis” z innego kraju dostaje historię z Meksyku | NAPRAWIONE — PR #178 |
 | G-nazwy-2..6 | Aliasy na jedno słowo łapią inne kluby i omijają kontrolę świeżości | NAPRAWIONE — PR #178, cel to pełna nazwa |
+| G-kons-1 | „Over 2.5 kartki” w konsoli liczone jak gole | NAPRAWIONE — PR #180 |
+| G-alarm-1 | Liga z wieloma nierozpoznanymi klubami wypada z alarmu | NAPRAWIONE — PR #181, lista lig z datasetu |
+| G-alarm-2 | Stara ocena maskuje świeżą regresję | NAPRAWIONE — PR #181, dwie ostatnie oceny klubu |
+| G-alarm-3 | Puste nazwy lig i puchary dają stały alarm | NAPRAWIONE — PR #181, lista lig z datasetu |

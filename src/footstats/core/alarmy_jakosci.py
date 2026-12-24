@@ -55,11 +55,14 @@ MIN_NOG_CLV = 20
 # zimowe i letnie, więc przerwa jednych nie zatrzymuje daty.
 MAX_WIEK_DATASETU_DNI = 21
 
-# Kluby nierozpoznane: liga normalnie idzie przez Poissona, a klub nie dostał go ani
-# razu. Tak wygląda inna pisownia nazwy w Bzzoiro i w historii. Do 24.12.2026 omijało
-# to 21% ocen, a pokrycie ogólne (alarm wyżej) było w normie. Na danych prod reguła
-# dawała 11-32 kluby przed naprawą, a po niej najwyżej 5 (baraże, drugie drużyny).
+# Kluby nierozpoznane: mamy historię ligi, a klub nie dostaje Poissona. Tak wygląda
+# inna pisownia nazwy w Bzzoiro i w historii. Do 24.12.2026 omijało to 21% ocen, a
+# pokrycie ogólne (alarm wyżej) było w normie. Symulacja po naprawie, sześć okien od
+# października: najwyżej 5 klubów (beniaminkowie i baraże nie mają historii).
 MIN_NIEROZPOZNANYCH_KLUBOW = 6
+# Oceny sprzed wdrożenia #178 mówią o usterce już naprawionej i dawałyby fałszywy
+# alarm do dwóch tygodni. Po 08.01.2027 granica nic nie zmienia i można ją usunąć.
+KLUBY_LICZONE_OD = "2026-12-25"
 
 
 def _liczba(wiersz, klucz: str) -> int:
@@ -110,25 +113,30 @@ def sprawdz_wiek_datasetu() -> tuple[list[str], int | None]:
 
 
 def nierozpoznane_kluby(conn) -> list[str]:
-    """Kluby bez ani jednej oceny Poissona w 14 dni, choć ich liga zwykle ją ma.
+    """Kluby z lig obecnych w datasecie, których dwie ostatnie oceny ominęły Poissona.
 
-    Liga musi mieć 10+ ocen, z czego połowę z Poissona, a klub 2+ oceny.
+    Dwie OSTATNIE, nie całe 14 dni: stara dobra ocena maskowałaby świeżą regresję.
+    Ligi z listy, nie z odsetka Poissona: przy wielu nierozpoznanych klubach naraz
+    odsetek spada i cała liga wypadałaby z kontroli (Grecja: 6%).
     Naprawa: alias w `core/poisson._ALIASY_HISTORII`.
     """
+    from footstats.config import LIGI_DATASET_ALIASY
+
+    ligi = sorted({alias for aliasy in LIGI_DATASET_ALIASY.values() for alias in aliasy})
     wiersze = conn.execute(
         "WITH oceny AS ("
-        "  SELECT league, team_home, team_away,"
+        "  SELECT id, league, team_home, team_away, created_at,"
         "   CASE WHEN model_source = 'poisson-dc' THEN 1 ELSE 0 END AS pois"
-        "  FROM model_log WHERE created_at > NOW() - INTERVAL '14 days'),"
-        " ligi AS (SELECT league FROM oceny GROUP BY league"
-        "  HAVING COUNT(*) >= 10 AND SUM(pois) * 2 >= COUNT(*)),"
-        " kluby AS (SELECT league, team_home AS klub, pois FROM oceny"
-        "  UNION ALL SELECT league, team_away AS klub, pois FROM oceny)"
-        " SELECT kluby.klub AS klub, kluby.league AS league FROM kluby"
-        " JOIN ligi ON ligi.league = kluby.league"
-        " GROUP BY kluby.klub, kluby.league"
-        " HAVING COUNT(*) >= 2 AND SUM(kluby.pois) = 0"
-        " ORDER BY COUNT(*) DESC, kluby.klub"
+        "  FROM model_log WHERE created_at > NOW() - INTERVAL '14 days'"
+        "   AND created_at >= ? AND league = ANY(?)),"
+        " kluby AS (SELECT id, league, team_home AS klub, created_at, pois FROM oceny"
+        "  UNION ALL SELECT id, league, team_away AS klub, created_at, pois FROM oceny),"
+        " ostatnie AS (SELECT league, klub, pois, ROW_NUMBER() OVER ("
+        "   PARTITION BY league, klub ORDER BY created_at DESC, id DESC) AS nr FROM kluby)"
+        " SELECT klub, league FROM ostatnie WHERE nr <= 2"
+        " GROUP BY klub, league HAVING COUNT(*) = 2 AND SUM(pois) = 0"
+        " ORDER BY league, klub",
+        (KLUBY_LICZONE_OD, ligi),
     ).fetchall()
     return [f"{w['klub']} ({w['league']})" for w in wiersze]
 

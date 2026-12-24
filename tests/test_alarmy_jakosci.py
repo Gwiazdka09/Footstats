@@ -95,6 +95,15 @@ def test_pojedyncze_nierozpoznane_kluby_sa_tylko_w_metryce():
     assert metryki["nierozpoznane_kluby"][0] == "Celta Fortuna (Premier League)"
 
 
+def test_kontrola_klubow_pyta_tylko_o_ligi_z_datasetu():
+    """Puchary i ligi bez historii nigdy nie dostaną Poissona, więc wyłyby stale."""
+    conn = _Conn()
+    aj.sprawdz_jakosc(conn)
+    ligi = next(p for s, p in conn.zapytania if "14 days" in s)[-1]
+    assert "Stoiximan Super League" in ligi and "Premier League" in ligi
+    assert not {"Botola Pro", "Copa del Rey", "", "?"} & set(ligi)
+
+
 # ── λ w dzienniku ───────────────────────────────────────────────────────────
 
 def test_lambda_znika_z_dziennika_alarmuje():
