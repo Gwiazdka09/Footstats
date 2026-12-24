@@ -40,6 +40,7 @@ _ML = (50.0, 30.0, 20.0, 55.0, 60.0)  # 1, X, 2, BTTS, Over 2.5
     ("BTTS", 55.0), ("BTTS TAK", 55.0), ("BTTS NIE", 45.0),
     ("Over 2.5", 60.0), ("OVER2.5", 60.0), ("over 2,5", 60.0), ("Under 2.5", 40.0),
     ("Over 1.5", None), ("?", None),
+    ("Over 2.5 kartki", None), ("Over 2.5 + BTTS", None), ("Over HT 0.5", None), ("Over", None),
 ])
 def test_prob_typu_z_wpisu_czlowieka(typ, oczekiwane):
     assert prob_typu_ml(typ, _ML) == oczekiwane

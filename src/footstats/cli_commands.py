@@ -34,6 +34,9 @@ def prob_typu_ml(typ: str, wyp: tuple) -> float | None:
     pw, pr, pp, bt, o25 = wyp
     klucz = re.sub(r"\s+", "", typ).lower()
     klucz = {"bttstak": "btts", "bttsnie": "btts nie", "bttsno": "btts no"}.get(klucz, klucz)
+    # Kartki, połowa czy kombinacja to inny rynek niż gole: brak zamiast P(Over 2.5).
+    if klucz.startswith(("over", "under")) and not re.fullmatch(r"(over|under)\d+([.,]\d+)?", klucz):
+        return None
     return prob_modelu(klucz, {
         "p_wygrana": pw, "p_remis": pr, "p_przegrana": pp, "btts": bt,
         "over25": o25, "under25": None if o25 is None else 100.0 - o25,
