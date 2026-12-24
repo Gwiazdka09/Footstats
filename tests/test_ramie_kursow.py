@@ -101,3 +101,10 @@ def test_brak_rynku_goli_nie_daje_under_100(monkeypatch):
     monkeypatch.setattr("footstats.data.historical_loader.load_cached", lambda: None)
     r = qp.szybkie_pewniaczki_2dni(klient, prog=40.0)[0]
     assert not [t for t, _ in r["typy"] if t.startswith("Under")]
+
+
+def test_brak_o25_nie_jest_pewnym_underem_w_filtrze_value():
+    from footstats.core.value_bet import filter_value_bets
+    kandydat = {"pw": 40.0, "pr": 30.0, "pp": 30.0, "o25": 0.0, "bt": 0.0,
+                "odds": {"home": 2.0, "draw": 3.0, "away": 3.0, "under_2_5": 1.9}}
+    assert filter_value_bets([kandydat]) == []
