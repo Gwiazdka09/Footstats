@@ -33,8 +33,8 @@
       zakaz zachęt do gry (`.claude/rules/wypuszczenie-pl.md`).
 - [ ] **Telegram: łączenie wiadomości.** Jedna zbiorcza wiadomość zamiast osobnej na każdą
       predykcję/rozliczenie + deduplikacja alarmów.
-- [ ] **Aliasy nazw drużyn (dalszy ciąg Kroku 2).** Kolejne ~50 aliasów, próg podobieństwa ≥93%,
-      ręczna kontrola 20 losowych dopasowań przed wdrożeniem.
+- [x] **Aliasy nazw drużyn.** Zrobione 24.12 (#178, #179): ok. 47 par dla historii i kilkanaście dla rozliczeń,
+      sprawdzone ręcznie, bez dopasowania rozmytego. Pilnuje ich alarm z #181.
 - Zrobione 07.11: kupon final domyślnie NIE trafia do bazy (`FINAL_ZAPIS_KUPONU=0`, bramka
   decision_score odrzucała 19/19 dni); hook `guard_live_ops` łapie też narzędzie PowerShell.
 
@@ -43,22 +43,14 @@
 Zrobione tego dnia (Krok 0, CVE, front, pomiar kalibracji) → `CHANGELOG.md` 2026-10-22.
 Pomiary przed/po każdego kroku → `docs/obserwacja_modelu.md`.
 
-- [ ] **Krok 0 — akceptacja aliasów lig (do 30.10).** Kod wdrożony (PR #53, `1f220a042`).
-      Warunek z speca: w logach „Filtr lig … odrzucono” zero Trendyol / Apertura / Stoiximan.
-      **Częściowe** — kod jest, log jeszcze tego nie potwierdza.
-      **Stan 7.11:** kod `1f220a042` potwierdzony w git (`cat-file`); warunek z logów nadal
-      niepotwierdzony → zostaje otwarte, nie przenoszone do CHANGELOG.
+- [x] **Krok 0 — akceptacja aliasów lig.** Zamknięte 24.12: Trendyol Super Lig, Liga MX Apertura
+      i Stoiximan Super League przechodzą filtr: od 22.10 mają w `model_log` 54, 40 i 36 ocen.
 - [x] **Krok 1 — pomiar wszystkich rynków.** Zamknięte 24.12: linie Over 0.5–4.5 liczy
       `raport_linii_goli` w `scripts/stan_uczenia.py` z zapisanych lambd, bez nowych kolumn.
       Podwójna szansa, Under i BTTS NIE to dopełnienia mierzonych wyjść.
-- [ ] **Krok 2 — pokrycie Poissona w ligach z whitelisty.** Pomiar 22.10 (okno 23.09–22.10,
-      wg sesji — nie zapisany w git): 1258 kandydatów, filtr lig odrzucił 59%, Poisson policzył 28%.
-      Najpierw diagnoza próbki meczów bez wyniku po przyczynie (nazwa drużyny, beniaminek,
-      brak w zbiorze, inne), potem naprawa największej, pomiar przed/po.
-      **Stan 7.11:** kod w `eb08f2ad3` (git; 61% → 96%, pomiar 25.10 w `docs/obserwacja_modelu.md`).
-      Pomiar live 6.11 = 86,4% (z sesji, **nie zapisany w git** — do potwierdzenia). Reguła
-      akceptacji 25.10 wymaga też ręcznej kontroli 20 nowych dopasowań — brak potwierdzenia
-      w dokumentach → zostaje otwarte.
+- [ ] **Krok 2 — pokrycie Poissona w ligach z whitelisty.** Pomiar na `model_log`: październik 46%,
+      listopad 82%, grudzień 84%. Kluby nierozpoznane w historii: 416 → 195 z 1943 ocen (#178).
+      Zostaje: liga grecka miała 2 z 36 ocen Poissona; po #178 sprawdzić na nowych meczach.
 - [ ] **Krok 3 — nowe ligi** (każda pozycja osobny mini-projekt przed startem, własny `model_source`):
   - **3a reprezentacje** — 302 z 688 nazwanych odrzuceń w 30 dni (44%); darmowe wyniki meczów międzynarodowych.
   - **3b puchary** — 189 odrzuceń; wymaga oceny siły ligi (para drużyn z różnych lig).
@@ -72,9 +64,8 @@ Pomiary przed/po każdego kroku → `docs/obserwacja_modelu.md`.
       typ #1 +6,7 pp (z=2,23), Over 2.5 +5,3 pp (z=1,75) — próg |z|≥2,64 NIEPRZEKROCZONY →
       **nie kalibrujemy**. Następne okno ustalane Z GÓRY po kroku 1 — decyzja właściciela.
       Do rozliczenia: 7 wierszy z 22.10 (powtórka skryptu).
-- [ ] **Final 23.10 11:00 — pierwszy przebieg na obrazie z pillow 13 / opentelemetry 1.45.1**
-      (PR #54, `cbb6f66fe`). Sprawdzić `footstats-final` w logach (`jsonPayload.msg`): brak
-      błędów importu reportlab / langfuse, brak nowych WARNING/ERROR z PDF lub OTel.
+- [x] **Final na obrazie z pillow 13 / opentelemetry 1.45.1.** Zamknięte 24.12: finale działają od
+      dwóch miesięcy, a w logach z 21–24.12 brak błędów reportlab, langfuse i OTel.
 - [ ] **`/health` → `agent.ok=false` w dni bez meczów z whitelisty** (22.10: zero predykcji w finalu,
       CELOWO — same puchary/reprezentacje; wg sesji). Do decyzji: szum (jak „rozliczanie stoi”
       21.09) czy sygnał do przerobienia na „brak kandydatów z whitelisty”.
@@ -93,9 +84,7 @@ Zrobione tego dnia (PR #39-#45, dataset, Dependabot) → `CHANGELOG.md` 2026-10-
       przerwany” — to weryfikacja z logów, nie z git; zamknąć po potwierdzeniu w logach.
 - [ ] **Groq TPM obcina odpowiedź → JSON urwany → kupon fazy final niezapisany**
       (19.10, 20.09 i 20.10 — bez zmian 22.10).
-- [ ] **Pokrycie Poissona często < 20%** (alarm pipeline-health 8× między 28.09 a 15.10) —
-      sprawdzić po świeżym datasecie (do 16.10), czy spadło. **Pomiar 22.10:** 28% kandydatów
-      w 30 dniach (wg sesji) → przeniesione do Krok 2 w sekcji 22.10.
+- [x] **Pokrycie Poissona często < 20%.** Zamknięte 24.12: grudzień 84% (334 z 398 ocen).
 - [ ] **Lokalny `.venv` = Python 3.14 bez pyarrow** → 37 fałszywych faili lokalnie + inny
       komunikat `list.index` w 3.14 (`test_scrapery_nie_milcza`). Prod/CI to 3.12.
 - [ ] **3 zablokowane worktree w `.claude/worktrees/`** (dysk F: bez zapisu właściciela →
@@ -160,9 +149,8 @@ przypięcie WSZYSTKICH akcji do SHA), #26 (checkout v7), #30 (react 19 z react-d
 
 ### Otwarte z pomiarów
 
-- [ ] **Brak katalogu `cache/api_football` w kontenerze.** Log przy każdym przebiegu:
-      „cache dyskowy NIE DZIAŁA, każde zapytanie zużyje budżet API". Poprawka prosta,
-      ale ma być zmierzona przed/po (ile zapytań do API-Football na przebieg).
+- [x] **Brak katalogu `cache/api_football` w kontenerze.** Nieaktualne: API-Football wyłączone
+      od 30.10 (`APISPORTS_ENABLED=0`). Wrócić, jeśli plan zostanie odnowiony.
 - [x] ~~„Migawka kursów nieudana" ERROR co przebieg~~ — **samo zniknęło** po rebuildzie
       obrazu; od 22.09 zapisuje 1472-1568 wierszy (`INFO`).
 

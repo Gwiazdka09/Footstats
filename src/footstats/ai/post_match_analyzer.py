@@ -13,6 +13,7 @@ Użycie:
 import json
 import logging
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -94,6 +95,13 @@ def _pobierz_porazki(days_back: int) -> list[dict]:
     return _pobierz_do_analizy(days_back, trafione=False)
 
 
+@lru_cache(maxsize=1)
+def _zglos_brak_embeddingow(powod: str) -> None:
+    """Jeden wpis na proces: wyszukiwanie semantyczne jest na produkcji wyłączone."""
+    log.info("[RAG] Wyszukiwanie semantyczne wyłączone (%s) — wnioski zapisują się"
+             " bez embeddingów", powod)
+
+
 def _zapisz_feedback(match_id: int, prediction_details: dict, reason: str) -> None:
     """Zapisuje analizę do tabeli ai_feedback. Auto-embeds for RAG semantic search."""
     from footstats.utils.db import connect as _connect
@@ -113,12 +121,15 @@ def _zapisz_feedback(match_id: int, prediction_details: dict, reason: str) -> No
     # to, przed czym ten blok miał chronić. Złapane testem 2026-07-30.
     #
     # Poziom WARNING, nie DEBUG: gdy embedding pada, RAG przestaje się uczyć
-    # i nikt tego nie zauważa. Wpis jest jeden na rekord feedbacku, więc nie spamuje.
+    # i nikt tego nie zauważa. Wyjątek: brak biblioteki to na produkcji świadoma
+    # decyzja (nagłówek `ai/rag_embeddings.py`), więc jeden wpis INFO na proces.
     try:
         from footstats.ai.rag_embeddings import EmbeddingStore
         store = EmbeddingStore()
         store.upsert(feedback_id, reason)
-    except (ImportError, OSError, ValueError, TypeError, RuntimeError) as e:
+    except ImportError as e:
+        _zglos_brak_embeddingow(str(e))
+    except (OSError, ValueError, TypeError, RuntimeError) as e:
         log.warning("[RAG] Auto-embed nieudany dla feedback_id=%s: %s — "
                     "wniosek zapisany, ale nie trafi do wyszukiwania semantycznego",
                     feedback_id, e)
