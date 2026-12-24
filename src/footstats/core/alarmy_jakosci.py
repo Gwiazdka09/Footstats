@@ -111,7 +111,8 @@ def sprawdz_jakosc(conn) -> tuple[list[str], dict]:
         "SELECT COUNT(*) AS n,"
         " SUM(CASE WHEN model_source = 'poisson-dc' THEN 1 ELSE 0 END) AS pois,"
         " SUM(CASE WHEN model_source = 'poisson-dc' AND lambda_h IS NOT NULL"
-        "     THEN 1 ELSE 0 END) AS pois_lambda"
+        "     THEN 1 ELSE 0 END) AS pois_lambda,"
+        " COUNT(p_dcmle_home) AS z_dcmle, COUNT(p_kursy_home) AS z_kursy"
         " FROM model_log WHERE created_at > NOW() - INTERVAL '24 hours'"
     ).fetchone()
     n24, pois, pois_lambda = (_liczba(oceny, k) for k in ("n", "pois", "pois_lambda"))
@@ -131,6 +132,17 @@ def sprawdz_jakosc(conn) -> tuple[list[str], dict]:
         powody.append(
             f"λ nie trafia do dziennika: 0 z {pois} ocen Poissona w 24h ma lambda_h"
         )
+
+    # Cień (DC-MLE, kursy) nie wpływa na typy, więc jego śmierci nie widać nigdzie
+    # indziej — a pomiar przełączenia ramienia potrzebuje 400 kompletnych wierszy.
+    z_dcmle, z_kursy = _liczba(oceny, "z_dcmle"), _liczba(oceny, "z_kursy")
+    if pois >= MIN_OCEN_POISSONA_LAMBDA:
+        martwe = [nazwa for nazwa, ile in (("DC-MLE", z_dcmle), ("kursy", z_kursy)) if ile == 0]
+        if martwe:
+            powody.append(
+                f"cień modelu nie zapisuje się do dziennika ({', '.join(martwe)}):"
+                f" 0 z {n24} ocen w 24h"
+            )
 
     tn_wiersz = conn.execute(
         "SELECT COUNT(*) AS n,"
@@ -170,6 +182,8 @@ def sprawdz_jakosc(conn) -> tuple[list[str], dict]:
         "oceny_24h": n24,
         "pokrycie_poissona": round(pokrycie, 3) if pokrycie is not None else None,
         "poisson_z_lambda": pois_lambda,
+        "cien_dcmle": z_dcmle,
+        "cien_kursy": z_kursy,
         "oceny_72h": n72,
         "team_news_72h": team_news,
         "team_news_wlaczony": team_news_wlaczony,

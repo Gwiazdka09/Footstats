@@ -11,8 +11,8 @@
 #
 # Workflow jest uwierzytelniony do GCP przez WIF, więc bez nowego sekretu.
 #
-# Graceful: brak DATABASE_URL / pg_dump -> WARNING + exit 0 (nie blokuje CI,
-# ale głośno sygnalizuje że backup nie powstał — bez fałszywego sukcesu/porażki).
+# Brak DATABASE_URL albo pg_dump = blad (kod 1). Do 24.12.2026 konczyl sie kodem 0,
+# wiec dzien bez kopii swiecil w Actions na zielono.
 set -uo pipefail
 
 BUCKET="${BUCKET_NAME:?BUCKET_NAME env var required}"
@@ -28,8 +28,8 @@ if [[ -z "$DB_URL" ]]; then
 fi
 
 if [[ -z "$DB_URL" ]]; then
-  echo "::warning::Brak DATABASE_URL (env i Secret Manager '$SECRET_NAME' puste) — pomijam backup. Sprawdź nazwę sekretu / uprawnienia WIF."
-  exit 0
+  echo "::error::Brak DATABASE_URL (env i Secret Manager '$SECRET_NAME' puste) — BRAK BACKUPU. Sprawdź nazwę sekretu / uprawnienia WIF."
+  exit 1
 fi
 
 # Sam host: wytnij wszystko do OSTATNIEGO "@" (user:hasło) i od pierwszego
@@ -43,8 +43,8 @@ DB_HOST="${DB_HOST:-nieznany}"
 PG_DUMP=$(ls -1 /usr/lib/postgresql/*/bin/pg_dump 2>/dev/null | sort -V | tail -1)
 PG_DUMP="${PG_DUMP:-$(command -v pg_dump || true)}"
 if [[ -z "$PG_DUMP" ]]; then
-  echo "::warning::pg_dump niedostępny w runnerze — pomijam backup. Dodaj krok instalacji postgresql-client."
-  exit 0
+  echo "::error::pg_dump niedostępny w runnerze — BRAK BACKUPU. Dodaj krok instalacji postgresql-client."
+  exit 1
 fi
 echo "Using pg_dump: $PG_DUMP ($("$PG_DUMP" --version))"
 
