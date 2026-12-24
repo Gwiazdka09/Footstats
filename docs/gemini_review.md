@@ -488,7 +488,7 @@ Pliki nieprzeczytane (3/11): `__init__.py` (pusty), `scoring.py`, `output.py`.
 - Pewność: wysoka
 
 ### G-ai-2 · `oceń_kupon()` i `ai_sprawdz_kupon()` nie przekazują `schemat=None` do `_zapytaj_typera`, łamiąc parsowanie `SCORE:`
-- Status: POTWIERDZONE → DECYZJA WŁAŚCICIELA: naprawa (`schemat=None`) włączy realne weta kuponów w fazie final (`daily_agent.py:1309-1321`) — zmiana zachowania; najpierw sprawdzić w logach, czy scout zwraca `SCORE:`
+- Status: ZAMKNIĘTE BEZ ZMIAN — decyzja właściciela 24.12: weto AI zostaje wyłączone (krok i tak nie działa przy FINAL_ZAPIS_KUPONU=0). Kontekst: naprawa (`schemat=None`) włączy realne weta kuponów w fazie final (`daily_agent.py:1309-1321`) — zmiana zachowania; najpierw sprawdzić w logach, czy scout zwraca `SCORE:`
 - Miejsce: `src/footstats/ai/analyzer.py:1023, 1051` (oraz `:181-206`)
 - Kod:
   ```python
