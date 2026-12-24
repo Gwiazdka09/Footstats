@@ -1020,13 +1020,13 @@ def main():
         except (OSError, RuntimeError) as e:
             console.print(f"[dim]Auto-update wynikow: {e}[/dim]")
 
-        # Krok 0b: Analiza porażek AI (Pętla Feedbacku) — uruchamiana po update wyników
+        # Krok 0b: Wnioski z porażek i trafień (Pętla Feedbacku) — uruchamiana po update wyników
         try:
             from footstats.ai.post_match_analyzer import analizuj_porazki
-            stats_fb = analizuj_porazki(days_back=14, dry_run=False)
+            stats_fb = analizuj_porazki(days_back=14, dry_run=False, analizuj_trafienia=True)
             if stats_fb["analyzed"] > 0:
                 console.print(
-                    f"[dim]Pętla Feedbacku: przeanalizowano {stats_fb['analyzed']} porażek[/dim]"
+                    f"[dim]Pętla Feedbacku: przeanalizowano {stats_fb['analyzed']} rozliczeń[/dim]"
                 )
         except (OSError, RuntimeError) as e:
             console.print(f"[dim]Analiza porażek (feedback): {e}[/dim]")
