@@ -116,7 +116,7 @@ def _zapisz_kupon_do_db(
             process_bet(stake, f"Kupon A ID={cid} ({phase})", user_id=admin_uid)
 
         return cid
-    except (ValueError, KeyError, TypeError, OSError) as e:
+    except (ValueError, KeyError, TypeError, OSError, RuntimeError) as e:
         import traceback
         console.print(f"[red]BŁĄD _zapisz_kupon_do_db [{phase}]: {e}[/red]")
         console.print(f"[dim]{traceback.format_exc()}[/dim]")

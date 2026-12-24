@@ -954,16 +954,20 @@ def main():
     try:
         admin_uid = resolve_admin_user_id()
     except BrakKontaAdmina as e:
-        # Bez konta nie ma gdzie zapisać kuponów ani salda. Kod 1 = job widoczny jako padnięty.
-        log.error("Przebieg przerwany: %s", e)
-        if not args.dry_run:
+        if args.dry_run:
+            # Podgląd niczego nie zapisuje na konto, więc ma działać także bez bazy.
+            log.warning("dry-run bez konta operatora: %s", e)
+            admin_uid = 0
+        else:
+            # Bez konta nie ma gdzie zapisać kuponów ani salda. Kod 1 = job widoczny jako padnięty.
+            log.error("Przebieg przerwany: %s", e)
             _wyslij_alarm(
                 "send_alert",
                 "przebieg PRZERWANY bez konta operatora, a powiadomienie nie doszlo",
                 "FootStats: przebieg przerwany",
                 f"{e}. Dzisiejsze typy nie powstaly.",
             )
-        raise SystemExit(1) from e
+            raise SystemExit(1) from e
     current_bankroll = _bankroll_do_przebiegu(args, admin_uid)
     date_label = args.date or datetime.now().strftime("%Y-%m-%d")
     dry_tag    = "  [yellow]⚠ DRY-RUN[/yellow]" if args.dry_run else ""

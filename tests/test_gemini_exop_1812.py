@@ -123,7 +123,7 @@ def test_run_review_nie_zapisuje_bledu(monkeypatch):
     monkeypatch.setattr(wf, "append_review_to_coupon", lambda cid, txt, uid: zapisane.append(cid))
     monkeypatch.setattr("footstats.core.coupon_tracker.get_active_coupons", lambda user_id: [{"id": 1}])
     o = wf.OperatorWorkflow.__new__(wf.OperatorWorkflow)
-    o.user_id = 1
+    o._user_id = 1
     monkeypatch.setattr(o, "_notify", lambda t: None)
     monkeypatch.setattr(o, "_save_state", lambda p, d: None)
     o.run_review()
@@ -140,7 +140,7 @@ def test_run_smoke_pomija(monkeypatch):
     monkeypatch.setattr(wf, "iter_runnable", lambda: caps)
     monkeypatch.setattr(wf, "run_capability", lambda c: RunResult(c.id, True, 0, 0.0, "", ""))
     o = wf.OperatorWorkflow.__new__(wf.OperatorWorkflow)
-    o.user_id = 1
+    o._user_id = 1
     monkeypatch.setattr(o, "_save_state", lambda p, d: None)
     wyn = o.run_smoke(pomin=frozenset({"scripts.preflight"}))
     assert [r.capability_id for r in wyn] == ["inne"]

@@ -113,3 +113,53 @@ def test_blad_db_nie_jest_cache_owany():
         assert resolve_system_user_id() == 42
     clear_admin_user_cache()
     clear_system_user_cache()
+
+
+def test_dry_run_bez_konta_idzie_dalej(monkeypatch):
+    """Podgląd nic nie zapisuje na konto, więc awaria bazy go nie przerywa."""
+    import footstats.daily_agent as da
+
+    class _Dalej(Exception):
+        pass
+
+    def _brak():
+        raise BrakKontaAdmina("baza lezy")
+
+    def _bankroll(_args, uid):
+        assert uid == 0
+        raise _Dalej
+
+    monkeypatch.setattr("footstats.utils.admin_user.resolve_admin_user_id", _brak)
+    monkeypatch.setattr(da, "_zbierz_migawke_kursow", lambda **_k: None)
+    monkeypatch.setattr(da, "_bankroll_do_przebiegu", _bankroll)
+    monkeypatch.setattr("sys.argv", ["daily_agent", "--faza", "final", "--dry-run"])
+    with pytest.raises(_Dalej):
+        da.main()
+
+
+def test_operator_pyta_o_konto_dopiero_przy_uzyciu(monkeypatch, tmp_path):
+    import footstats.operator.workflow as wf
+
+    def _brak():
+        raise BrakKontaAdmina("baza lezy")
+
+    monkeypatch.setattr(wf, "resolve_admin_user_id", _brak)
+    monkeypatch.setattr(wf, "STATE_FILE", tmp_path / "latest.json")
+    operator = wf.OperatorWorkflow(dry_run=True)      # preflight ma ruszyć bez bazy
+    operator._save_state("preflight", {"ok": True})
+    with pytest.raises(BrakKontaAdmina):
+        _ = operator.user_id
+
+
+def test_zapis_kuponu_bez_konta_nie_wywraca_przebiegu(monkeypatch):
+    import footstats.core.coupon_tracker as ct
+    from footstats.core.daily_io import _zapisz_kupon_do_db
+
+    def _brak():
+        raise BrakKontaAdmina("baza lezy")
+
+    zapisane: list = []
+    monkeypatch.setattr("footstats.utils.admin_user.resolve_admin_user_id", _brak)
+    monkeypatch.setattr(ct, "save_coupon", lambda **k: zapisane.append(k))
+    assert _zapisz_kupon_do_db([], "final", None, 5.0, 2.0) is None
+    assert zapisane == []

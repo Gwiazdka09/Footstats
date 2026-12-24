@@ -22,7 +22,7 @@ from footstats.operator.runner import (
     run_capability,
 )
 from footstats.operator.smoke_api import run_api_check
-from footstats.utils.admin_user import resolve_admin_user_id
+from footstats.utils.admin_user import BrakKontaAdmina, resolve_admin_user_id
 
 log = logging.getLogger(__name__)
 
@@ -34,8 +34,15 @@ LOG_FILE = PROJECT_ROOT / "data" / "logs" / "operator_agent.log"
 class OperatorWorkflow:
     dry_run: bool = False  # domyslna wartosc takze dla obiektow z __new__
 
+    @property
+    def user_id(self) -> int:
+        """Konto rozwiązywane dopiero przy użyciu: preflight ma działać także bez bazy."""
+        if not self._user_id:
+            self._user_id = resolve_admin_user_id()
+        return self._user_id
+
     def __init__(self, user_id: int | None = None, dry_run: bool = False) -> None:
-        self.user_id = user_id or resolve_admin_user_id()
+        self._user_id = user_id
         # dry_run: bez Telegrama i bez zapisu recenzji do bazy (G-cli-2). Wczesniej
         # --dry-run trafialo tylko do daily_agent, a operator i tak pisal i wysylal.
         self.dry_run = dry_run
@@ -43,10 +50,14 @@ class OperatorWorkflow:
         LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
     def _save_state(self, phase: str, data: dict) -> None:
+        try:
+            uid = self.user_id
+        except BrakKontaAdmina:
+            uid = None  # preflight ma zapisac wynik takze wtedy, gdy baza lezy
         payload = {
             "phase": phase,
             "updated_at": datetime.now().isoformat(),
-            "user_id": self.user_id,
+            "user_id": uid,
             **data,
         }
         STATE_FILE.write_text(
