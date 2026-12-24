@@ -49,6 +49,9 @@ class _Kursor:
     def fetchone(self):
         return self._row
 
+    def fetchall(self):
+        return []
+
 
 class _Conn:
     """Atrapa bazy — wiek najnowszej predykcji, zaległości i wiek kuponu System."""
