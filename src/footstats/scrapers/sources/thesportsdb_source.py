@@ -41,6 +41,13 @@ CACHE_TTL_SEKUNDY = 6 * 3600  # 6h — wyniki dnia mogą jeszcze dochodzić (mec
 # AET/PEN celowo pominięte: TheSportsDB nie rozdziela wyniku 90 min od dogrywki,
 # więc taki mecz jest nierozliczalny (zasada: rozliczamy po 90 minutach).
 _STATUSY_ZAKONCZONE = ("FT", "Match Finished")
+# Odmowa dostępu (401/403) nie mija po kolejnej próbie, a przebieg pyta o te same dni
+# po kilka razy: do 24.12 dawało to do 14 identycznych ostrzeżeń dziennie. Po odmowie
+# milczymy godzinę. Nie na stałe, bo proces API żyje dniami, a klucz może wrócić.
+_KODY_ODMOWY = (401, 403)
+_PRZERWA_PO_ODMOWIE_S = 3600
+_odmowa_do: dict[str, float] = {}  # klucz API -> time.monotonic(), do kiedy nie pytać
+
 _STATUSY_PRZED = ("NS", "Not Started", "")
 
 
@@ -85,6 +92,10 @@ class TheSportsDBSource:
             status = getattr(getattr(e, "response", None), "status_code", None)
             log.warning("thesportsdb: błąd pobierania/parsowania dla %s: %s (HTTP %s)",
                         date, type(e).__name__, status)
+            if status in _KODY_ODMOWY:
+                _odmowa_do[self._api_key] = time.monotonic() + _PRZERWA_PO_ODMOWIE_S
+                log.warning("thesportsdb: odmowa dostępu, pomijam to źródło przez %d min",
+                            _PRZERWA_PO_ODMOWIE_S // 60)
             return []
 
     def _pobierz_json(self, date: str) -> dict | None:
@@ -94,6 +105,9 @@ class TheSportsDBSource:
             wiek = time.time() - cache_path.stat().st_mtime
             if wiek < CACHE_TTL_SEKUNDY:
                 return json.loads(cache_path.read_text(encoding="utf-8", errors="ignore"))
+
+        if time.monotonic() < _odmowa_do.get(self._api_key, 0.0):
+            return None  # dopiero po cache: zapisane dni zostają dostępne
 
         url = f"{_BASE_URL}/{self._api_key}/eventsday.php"
         resp = requests.get(url, params={"d": date[:10], "s": "Soccer"}, timeout=12)
