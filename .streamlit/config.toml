@@ -1,12 +1,11 @@
 [server]
 headless = true
-serverAddress = "0.0.0.0"
-serverPort = 8501
+# Tylko loopback: dashboard nie ma logowania, a umie pauzowac agenta.
+address = "127.0.0.1"
+port = 8501
 
 [browser]
+# Disable auto-opening the browser / telemetry
 gatherUsageStats = false
 serverAddress = "localhost"
 serverPort = 8501
-# Disable auto-opening the browser
-# This prevents focus stealing during automated runs
-gatherUsageStats = false

@@ -158,5 +158,20 @@ def _generuj_tabele_z_wynikow(df_wyk: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def tabela_zerowa(druzyny: list[str]) -> pd.DataFrame:
+    """Tabela z samych nazw druzyn, z kolumnami jak `_generuj_tabele_z_wynikow`.
+
+    Ostatnia deska ratunku, gdy nie ma ani standings, ani wynikow do policzenia
+    tabeli. Wczesniej CLI budowalo tu ramke tylko z `Druzyna` i `Pkt`, a dalszy
+    kod siega po `Poz.` i `M` (G-cli-8).
+    """
+    n = len(druzyny)
+    zera = [0] * n
+    return pd.DataFrame({
+        "Poz.": list(range(1, n + 1)), "Druzyna": list(druzyny), "M": zera,
+        "W": zera, "R": zera, "P": zera, "BZ": zera, "BS": zera,
+        "Bramki": ["0:0"] * n, "+/-": zera, "Pkt": zera,
+    })
+
 # ================================================================
 #  MODUL 13d – SZYBKIE PEWNIACZKI (2 DNI) + SCOUT BOT  (v2.7.1)

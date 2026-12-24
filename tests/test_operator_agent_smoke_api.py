@@ -42,8 +42,9 @@ class _FakeWorkflow:
     review_wynik: list = []
     full_raport: tuple | None = None
 
-    def __init__(self, user_id=None):
+    def __init__(self, user_id=None, dry_run=False):
         self.user_id = user_id
+        self.dry_run = dry_run
         self.wywolania: list[str] = []
         _FakeWorkflow.ostatnia = self
 
@@ -138,6 +139,12 @@ def test_review_przekazuje_max_legs(cli, capsys):
 def test_only_ma_pierwszenstwo_nad_faza(cli):
     cli("--faza", "full", "--only", "preflight")
     assert _FakeWorkflow.ostatnia.wywolania == ["preflight"]
+
+
+def test_dry_run_trafia_do_workflow(cli):
+    """G-cli-2: --dry-run wylacza tez Telegram i zapis recenzji operatora."""
+    cli("--only", "review", "--dry-run")
+    assert _FakeWorkflow.ostatnia.dry_run is True
 
 
 def test_user_id_przekazywany_do_workflow(cli):
