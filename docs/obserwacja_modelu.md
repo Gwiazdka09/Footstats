@@ -334,3 +334,23 @@ W 60 dniach 416 z 1943 ocen (21%) miało klub, którego Poisson nie znalazł w h
 pisownię albo przez brak ligi w danych. Po dopisaniu ręcznie sprawdzonych aliasów zostaje 195 (10%),
 głównie puchary i ligi spoza datasetu. Wzory modelu się nie zmieniły, ale przy ocenie pomiaru wagi
 rynku (18.12–01.01) pamiętaj, że od wdrożenia `poisson-dc` obejmuje więcej meczów.
+
+## 24.12.2026: reguła pomiaru wagi rynku (zapisana przed policzeniem)
+
+Pomiar trwał od 18.12 bez zapisanej reguły. Ustalona teraz, zanim ktokolwiek policzył wynik:
+
+- Wiersze: `poisson-dc`, rozliczone, z kompletem `p_pois_*` i `p_rynek_*`, ocena z 18–31.12;
+  jeden (najnowszy) wiersz na mecz. Liczymy raz, od 4.01, przy n≥200. Gdy meczów jest mniej,
+  waga zostaje bez zmian i okno ustalamy od nowa.
+- Porównanie sparowane na mecz: waga Bzzoiro 0,50 oraz 0,85 kontra dzisiejsze 0,70.
+- Akceptacja: log-loss 1X2 lepszy o ≥0,003 i z≥2,24 (dwie próby naraz) ORAZ Over 2.5 nie gorszy
+  (z>−1,5). Gdy obie wagi spełniają warunek, wygrywa większa poprawa 1X2. Inaczej zostaje 0,70.
+- Zasięg: przy ok. 200–400 meczach pomiar wykryje tylko dużą różnicę. Brak wyniku nie dowodzi,
+  że 0,70 jest najlepsze.
+
+Oba pomiary (waga oraz kursy zamiast Bzzoiro) liczy `python scripts/pomiar_ramienia_rynku.py`.
+Przed końcem zbierania pokazuje tylko licznik.
+
+**Do zrobienia razem z zemstą:** twierdza, H2H i zmęczenie w `quick_picks` dostają surowe nazwy
+klubów, więc przy innej pisowni korekta po cichu nie działa. Naprawa włączyłaby też szkodliwą
+zemstę, dlatego najpierw `ZEMSTA_BONUS=1.0`, potem nazwy.

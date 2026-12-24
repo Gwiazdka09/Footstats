@@ -48,11 +48,9 @@ Pomiary przed/po każdego kroku → `docs/obserwacja_modelu.md`.
       **Częściowe** — kod jest, log jeszcze tego nie potwierdza.
       **Stan 7.11:** kod `1f220a042` potwierdzony w git (`cat-file`); warunek z logów nadal
       niepotwierdzony → zostaje otwarte, nie przenoszone do CHANGELOG.
-- [ ] **Krok 1 — zapis wszystkich rynków do pomiarów.** Podwójna szansa, Under 2.5 i
-      „BTTS — nie” wyliczane z kolumn `model_log` i dodane do `_WYJSCIA_OBCIAZENIA`
-      w `scripts/stan_uczenia.py`. Nowe kolumny `prob_over05/15/35/45` (`core/kalibracja_log.py`,
-      `ADD COLUMN IF NOT EXISTS`); dla `bzzoiro-ml` NULL. Akceptacja: po tygodniu ≥95% nowych
-      wierszy `poisson-dc` z niepustymi kolumnami. **Nie zaczęte.**
+- [x] **Krok 1 — pomiar wszystkich rynków.** Zamknięte 24.12: linie Over 0.5–4.5 liczy
+      `raport_linii_goli` w `scripts/stan_uczenia.py` z zapisanych lambd, bez nowych kolumn.
+      Podwójna szansa, Under i BTTS NIE to dopełnienia mierzonych wyjść.
 - [ ] **Krok 2 — pokrycie Poissona w ligach z whitelisty.** Pomiar 22.10 (okno 23.09–22.10,
       wg sesji — nie zapisany w git): 1258 kandydatów, filtr lig odrzucił 59%, Poisson policzył 28%.
       Najpierw diagnoza próbki meczów bez wyniku po przyczynie (nazwa drużyny, beniaminek,

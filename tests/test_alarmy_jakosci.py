@@ -100,7 +100,9 @@ def test_kontrola_klubow_pyta_tylko_o_ligi_z_datasetu():
     conn = _Conn()
     aj.sprawdz_jakosc(conn)
     ligi = next(p for s, p in conn.zapytania if "14 days" in s)[-1]
-    assert "Stoiximan Super League" in ligi and "Premier League" in ligi
+    # Dokładna pisownia z `model_log`: SQL porównuje bez usuwania akcentów.
+    assert {"Stoiximan Super League", "Premier League", "Segunda División",
+            "Trendyol Super Lig"} <= set(ligi)
     assert not {"Botola Pro", "Copa del Rey", "", "?"} & set(ligi)
 
 
