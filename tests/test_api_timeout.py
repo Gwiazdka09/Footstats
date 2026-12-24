@@ -1,7 +1,5 @@
 """Testy timeoutu i request ID dla FastAPI."""
 import asyncio
-import uuid
-from contextvars import ContextVar
 
 import pytest
 from fastapi import FastAPI
@@ -10,35 +8,16 @@ from fastapi.testclient import TestClient
 
 # ── Fixture: mini app z middleware ────────────────────────────────────────────
 
+# Dłużej niż limit 0.2 s, ale krótko: TestClient czeka na koniec handlera.
+_WOLNY_HANDLER_S = 1.0
+
+
 def _build_test_app(timeout: float = 10.0):
-    """Buduje izolowaną testową aplikację z middleware."""
+    """Izolowana aplikacja z PRODUKCYJNYM middleware (nie kopią)."""
     from fastapi import Request
-    from fastapi.responses import JSONResponse
-    from starlette.middleware.base import BaseHTTPMiddleware
 
-    _rid_var: ContextVar[str] = ContextVar("request_id", default="")
-
-    class _RequestIDMiddleware(BaseHTTPMiddleware):
-        async def dispatch(self, request: Request, call_next):
-            rid = request.headers.get("X-Request-ID") or str(uuid.uuid4())[:8]
-            _rid_var.set(rid)
-            response = await call_next(request)
-            response.headers["X-Request-ID"] = rid
-            return response
-
-    class _TimeoutMiddleware(BaseHTTPMiddleware):
-        def __init__(self, app, timeout: float = 10.0):
-            super().__init__(app)
-            self.timeout = timeout
-
-        async def dispatch(self, request: Request, call_next):
-            try:
-                return await asyncio.wait_for(call_next(request), timeout=self.timeout)
-            except asyncio.TimeoutError:
-                return JSONResponse(
-                    {"detail": "Request timeout", "timeout_s": self.timeout},
-                    status_code=504,
-                )
+    from footstats.api.main import _RequestIDMiddleware, _TimeoutMiddleware
+    from footstats.core.logging_config import request_id_var
 
     app = FastAPI()
     app.add_middleware(_TimeoutMiddleware, timeout=timeout)
@@ -50,12 +29,12 @@ def _build_test_app(timeout: float = 10.0):
 
     @app.get("/slow")
     async def slow_endpoint():
-        await asyncio.sleep(30)
+        await asyncio.sleep(_WOLNY_HANDLER_S)
         return {"status": "ok"}
 
     @app.get("/echo-rid")
     async def echo_rid(request: Request):
-        return {"request_id": _rid_var.get("")}
+        return {"request_id": request_id_var.get("")}
 
     return app
 

@@ -16,7 +16,7 @@ import pytest
 import footstats.operator.workflow as wf
 from footstats import cli as cli_mod
 from footstats import dashboard_dane as dd
-from footstats.cli_commands import klucz_typu
+from footstats.cli_commands import prob_typu_ml
 from footstats.data_fetcher import _generuj_tabele_z_wynikow, tabela_zerowa
 from footstats.operator_agent import _kod_z_raportu
 
@@ -30,16 +30,24 @@ def test_cli_dashboard_lezy_obok_cli():
     assert (Path(cli_mod.__file__).parent / "dashboard.py").exists()
 
 
-# ── G-cli-4: klucze TYP_MAP ─────────────────────────────────────────────────
+# ── G-cli-4 i P-cli-3: P typu wpisanego przez człowieka ─────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("typ,klucz", [
-    ("Over 2.5", "OVER2.5"),
-    ("under 2.5", "UNDER2.5"),
-    ("1X", "1X"),
-    ("btts tak", "BTTSTAK"),
+_ML = (50.0, 30.0, 20.0, 55.0, 60.0)  # 1, X, 2, BTTS, Over 2.5
+
+
+@pytest.mark.parametrize("typ, oczekiwane", [
+    ("1", 50.0), ("x", 30.0), ("2", 20.0), ("1X", 80.0), ("X2", 50.0), ("12", 70.0),
+    ("BTTS", 55.0), ("BTTS TAK", 55.0), ("BTTS NIE", 45.0),
+    ("Over 2.5", 60.0), ("OVER2.5", 60.0), ("over 2,5", 60.0), ("Under 2.5", 40.0),
+    ("Over 1.5", None), ("?", None),
 ])
-def test_klucz_typu_zachowuje_kropke(typ, klucz):
-    assert klucz_typu(typ) == klucz
+def test_prob_typu_z_wpisu_czlowieka(typ, oczekiwane):
+    assert prob_typu_ml(typ, _ML) == oczekiwane
+
+
+@pytest.mark.parametrize("typ", ["BTTS", "BTTS NIE", "Over 2.5", "Under 2.5"])
+def test_brak_rynku_u_bzzoiro_to_brak_a_nie_zero(typ):
+    assert prob_typu_ml(typ, (50.0, 30.0, 20.0, None, None)) is None
 
 
 # ── G-cli-8: tabela zastepcza ma kolumny prawdziwej ─────────────────────────

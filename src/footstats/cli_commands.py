@@ -3,6 +3,8 @@
 Funkcje przeniesione z cli.py: bez zaleznosci od stanu globalnego/petli
 interaktywnej, jedynie parametry wejsciowe i rendering Rich.
 """
+import re
+
 from rich.prompt import Prompt, Confirm
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.panel import Panel
@@ -22,13 +24,20 @@ from footstats.ai.analyzer import (
 )
 
 
-def klucz_typu(typ: str) -> str:
-    """Klucz TYP_MAP z typu wpisanego przez czlowieka ("Over 2.5" -> "OVER2.5").
+def prob_typu_ml(typ: str, wyp: tuple) -> float | None:
+    """P (%) typu wpisanego przez człowieka; `wyp` = krotka z `_bzz_parse_prob`.
 
-    Kropki zostaja: klucze to "OVER2.5"/"UNDER2.5", a wczesniej usuwane "."
-    dawalo "OVER25", ktorego w mapie nie ma, wiec EV dla O/U bylo zawsze "–" (G-cli-4).
+    Rynki czyta wspólny `prob_modelu`. Brak BTTS/Over u Bzzoiro zostaje brakiem:
+    zero dawało Under 2.5 = 100% i zmyślone EV.
     """
-    return typ.replace(" ", "").upper()
+    from footstats.ai.analyzer_helpers import prob_modelu
+    pw, pr, pp, bt, o25 = wyp
+    klucz = re.sub(r"\s+", "", typ).lower()
+    klucz = {"bttstak": "btts", "bttsnie": "btts nie", "bttsno": "btts no"}.get(klucz, klucz)
+    return prob_modelu(klucz, {
+        "p_wygrana": pw, "p_remis": pr, "p_przegrana": pp, "btts": bt,
+        "over25": o25, "under25": None if o25 is None else 100.0 - o25,
+    })
 
 
 def _wyswietl_ai_pewniaczki(dane: dict, stawka: float = 5.0):
@@ -269,13 +278,6 @@ def _analiza_kuponu(bzzoiro):
         except (ValueError, KeyError, RuntimeError, OSError, ConnectionError) as ex:
             console.print(f"[yellow]Bzzoiro: {ex}[/yellow]")
 
-    TYP_MAP = {
-        "1": "pw", "X": "pr", "2": "pp",
-        "1X": "pw_pr", "X2": "pr_pp", "12": "pw_pp",
-        "BTTS": "bt", "BTTSTAK": "bt",
-        "OVER2.5": "o25", "UNDER2.5": "u25",
-    }
-
     console.print()
     kurs_aku = 1.0
     ev_lista = []
@@ -296,19 +298,12 @@ def _analiza_kuponu(bzzoiro):
             wyp = _bzz_parse_prob(ev_ml.get("pred_ml"))
             if wyp:
                 pw, pr, pp, bt, o25 = wyp
-                # Brak BTTS/Over2.5 u Bzzoiro (None) = 0 w wyswietlaniu CLI.
-                bt, o25 = bt or 0.0, o25 or 0.0
-                u25 = round(100 - o25, 1)
-                probs = {
-                    "pw": pw, "pr": pr, "pp": pp,
-                    "pw_pr": pw+pr, "pr_pp": pr+pp, "pw_pp": pw+pp,
-                    "bt": bt, "o25": o25, "u25": u25,
-                }
+                bt_s, o25_s = (("–" if v is None else f"{v:.0f}%") for v in (bt, o25))
                 ml_info = (
                     f"[dim]ML: 1={pw:.0f}%  X={pr:.0f}%  2={pp:.0f}%  "
-                    f"BTTS={bt:.0f}%  Ov2.5={o25:.0f}%[/dim]"
+                    f"BTTS={bt_s}  Ov2.5={o25_s}[/dim]"
                 )
-                p_model = probs.get(TYP_MAP.get(klucz_typu(typ)))
+                p_model = prob_typu_ml(typ, wyp)
 
         console.print("  " + ml_info)
 
