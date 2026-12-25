@@ -58,6 +58,8 @@ def _odpal(command: str, env_extra: dict | None = None) -> int:
     "python -m footstats.daily_agent > x--dry-run.log",
     "python -m footstats.daily_agent > --dry-run",
     "python -m footstats.daily_agent --dry-runx",
+    "python -m footstats.daily_agent --faza draft\n--dry-run",
+    "python scripts/settle_coupons.py\n --dry",
     "python scripts/settle_coupons.py # --help",
     "sh -x scripts/run_job.sh",
     "bash /f/bot/Footstats/scripts/run_job.sh",

@@ -25,7 +25,7 @@ _PYTHON = r"\bpy(?:thon)?[\w.]*\s+(?:-(?:[XW]\s*\S+|(?!m\b)\w+)\s+)*"
 
 # Podgląd liczy się tylko jako osobny argument tej komendy. Flaga w komentarzu (`#`)
 # albo w nazwie pliku z przekierowania (`> x--dry-run.log`) niczego nie wyłącza.
-_BEZ_PODGLADU = r"(?![^;&|\n#<>]*\s(?:{}|--help)(?=[\s;&|)]|$))"
+_BEZ_PODGLADU = r"(?![^;&|\n#<>]*[ \t](?:{}|--help)(?=[\s;&|)]|$))"
 
 # Anchor na `footstats.<modul>` (kropka) → NIE łapie `tests/test_evening_agent.py`.
 _LIVE_PATTERNS: tuple[str, ...] = (
