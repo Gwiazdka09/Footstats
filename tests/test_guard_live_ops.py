@@ -74,6 +74,8 @@ def test_live_pipeline_jest_blokowany(komenda):
     "python scripts/settle_coupons.py --days 3 --dry",
     "python -m footstats.operator_agent --only pipeline --dry-run",
     "cat scripts/run_job.sh",
+    "python -m footstats.daily_agent --help",
+    "python scripts/settle_coupons.py --help",
     "grep -n def src/footstats/daily_agent.py",
     "python -m ruff check src/footstats/daily_agent.py",
     "python src/footstats/daily_agent.py --dry-run",

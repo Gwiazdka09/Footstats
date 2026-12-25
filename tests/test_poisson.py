@@ -101,8 +101,7 @@ class TestPredictMatch:
     def test_za_malo_danych_zwraca_none(self):
         df = _df_minimal(2)
         wynik = predict_match("Arsenal", "Chelsea", df)
-        # Przy bardzo malej probce moze zwrocic None
-        assert wynik is None or isinstance(wynik, dict)
+        assert wynik is None
 
     def test_nieznane_druzyny(self):
         df = _df_minimal(20)

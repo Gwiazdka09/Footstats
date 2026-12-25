@@ -59,7 +59,9 @@ if ! "$PG_DUMP" "$DB_URL" --no-owner --no-privileges | gzip > "$PLIK"; then
   exit 1
 fi
 # Kompletny zrzut pg_dump kończy się tym znacznikiem.
-if ! gzip -dc "$PLIK" | tail -n 20 | grep -q "PostgreSQL database dump complete"; then
+# Bez `| grep -q`: kończy czytanie po trafieniu, a z pipefail SIGPIPE odrzuciłby dobrą kopię.
+OGON=$(gzip -dc "$PLIK" | tail -n 20)
+if [[ "$OGON" != *"PostgreSQL database dump complete"* ]]; then
   echo "::error::Zrzut z $DB_HOST jest niekompletny — niczego nie wysłano."
   exit 1
 fi

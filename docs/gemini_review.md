@@ -2489,3 +2489,8 @@ Przejrzane 13 używanych skryptów; jednorazowe pomiary i `archive/` pominięte.
 | G-testy-8 | Asercje za `if wynik is not None` | NAPRAWIONE |
 | G-testy-9 | Testy kart czytały prawdziwy parquet | NAPRAWIONE |
 | G-testy-10 | `importlib.reload` w teście | NAPRAWIONE |
+| G-w2512-1 | `grep -q` z pipefail mógł odrzucić dobrą kopię bazy | NAPRAWIONE |
+| G-w2512-2 | Guard przepuszczał uruchomienie po ścieżce pliku | NAPRAWIONE |
+| G-w2512-3 | Guard blokował `--help` | NAPRAWIONE; `--only preflight` dalej wymaga `--dry-run` |
+| G-w2512-4 | Test strażnika nie sprawdzał kierunku warunku | NAPRAWIONE |
+| G-w2512-5 | Dwie pozostawione asercje „None albo wynik” | NAPRAWIONE |

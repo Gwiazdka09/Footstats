@@ -54,9 +54,8 @@ class TestLambda:
         df = _df_hist(30)
         lh = _lambda(df, "Bayern", as_home=True)
         la = _lambda(df, "Bayern", as_home=False)
-        # Obie mogą być None jeśli za mało danych, ale sprawdź typy
         for v in [lh, la]:
-            assert v is None or isinstance(v, float)
+            assert isinstance(v, float)
 
 
 # ── _forma ────────────────────────────────────────────────────────────────

@@ -32,11 +32,11 @@ _LIVE_PATTERNS: tuple[str, ...] = (
     r"-m[ =]+footstats\.evening_agent\b",
     r"footstats[/\\]evening_agent\.py\b",
     # daily_agent i operator_agent bez --dry-run: kupon do bazy + Telegram
-    r"-m[ =]+footstats\.(?:daily|operator)_agent\b(?![^;&|\n]*--dry-run)",
-    _PYTHON + r"(?:\S*[/\\])?footstats[/\\](?:daily|operator)_agent\.py\b(?![^;&|\n]*--dry-run)",
+    r"-m[ =]+footstats\.(?:daily|operator)_agent\b(?![^;&|\n]*(?:--dry-run|--help))",
+    _PYTHON + r"(?:\S*[/\\])?footstats[/\\](?:daily|operator)_agent\.py\b(?![^;&|\n]*(?:--dry-run|--help))",
     # start joba i rozliczanie wprost na bazie z DATABASE_URL
     r"(?:^|[;&|(]\s*|\b(?:ba)?sh\s+(?:-\w+\s+)*|=\S+\s+)(?:[^\s;&|]*[/\\])?run_job\.sh\b",
-    _PYTHON + r"(?:\S*[/\\])?settle_coupons\.py\b(?![^;&|\n]*--dry\b)",
+    _PYTHON + r"(?:\S*[/\\])?settle_coupons\.py\b(?![^;&|\n]*(?:--dry|--help)\b)",
 )
 
 # Furtka jako przypisanie powłokowe, nie dowolna wzmianka: `echo

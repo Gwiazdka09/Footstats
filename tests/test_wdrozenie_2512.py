@@ -40,7 +40,7 @@ def test_reczne_wdrozenie_tylko_z_main_i_przed_logowaniem_do_gcp(plik):
 @pytest.mark.parametrize("krok", ["Pin jobs to the built digest",
                                   "Verify both jobs point at the new digest"])
 def test_stare_uruchomienie_nie_cofa_jobow(krok):
-    assert "steps.glowa.outputs.aktualny" in _kroki("cd-jobs.yml")[krok]["if"]
+    assert _kroki("cd-jobs.yml")[krok]["if"] == "steps.glowa.outputs.aktualny != 'false'"
 
 
 def test_nowe_dane_sa_sprawdzone_przed_otwarciem_pr():
