@@ -23,6 +23,10 @@ import sys
 # Interpreter z opcjami, ale bez `-m`: `python -m ruff check plik.py` tylko czyta plik.
 _PYTHON = r"\bpy(?:thon)?[\w.]*\s+(?:-(?:[XW]\s*\S+|(?!m\b)\w+)\s+)*"
 
+# Podgląd liczy się tylko jako osobny argument tej komendy. Flaga w komentarzu (`#`)
+# albo w nazwie pliku z przekierowania (`> x--dry-run.log`) niczego nie wyłącza.
+_BEZ_PODGLADU = r"(?![^;&|\n#<>]*\s(?:{}|--help)(?=[\s;&|)]|$))"
+
 # Anchor na `footstats.<modul>` (kropka) → NIE łapie `tests/test_evening_agent.py`.
 _LIVE_PATTERNS: tuple[str, ...] = (
     # daily_agent w fazie final — także z --dry-run
@@ -32,11 +36,11 @@ _LIVE_PATTERNS: tuple[str, ...] = (
     r"-m[ =]+footstats\.evening_agent\b",
     r"footstats[/\\]evening_agent\.py\b",
     # daily_agent i operator_agent bez --dry-run: kupon do bazy + Telegram
-    r"-m[ =]+footstats\.(?:daily|operator)_agent\b(?![^;&|\n]*(?:--dry-run|--help))",
-    _PYTHON + r"(?:\S*[/\\])?footstats[/\\](?:daily|operator)_agent\.py\b(?![^;&|\n]*(?:--dry-run|--help))",
+    r"-m[ =]+footstats\.(?:daily|operator)_agent\b" + _BEZ_PODGLADU.format("--dry-run"),
+    _PYTHON + r"(?:\S*[/\\])?footstats[/\\](?:daily|operator)_agent\.py\b" + _BEZ_PODGLADU.format("--dry-run"),
     # start joba i rozliczanie wprost na bazie z DATABASE_URL
     r"(?:^|[;&|(]\s*|\b(?:ba)?sh\s+(?:-\w+\s+)*|=\S+\s+)(?:[^\s;&|]*[/\\])?run_job\.sh\b",
-    _PYTHON + r"(?:\S*[/\\])?settle_coupons\.py\b(?![^;&|\n]*(?:--dry|--help)\b)",
+    _PYTHON + r"(?:\S*[/\\])?settle_coupons\.py\b" + _BEZ_PODGLADU.format("--dry"),
 )
 
 # Furtka jako przypisanie powłokowe, nie dowolna wzmianka: `echo

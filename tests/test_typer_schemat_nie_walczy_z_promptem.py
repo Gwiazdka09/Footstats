@@ -103,6 +103,7 @@ def test_pewniaczki_wolaja_typera_BEZ_narzuconego_schematu(monkeypatch):
     monkeypatch.setattr(an, "_zapytaj_typera", _szpieg)
     monkeypatch.setattr(an, "_pobierz_podobne_mecze", lambda *a, **k: "")
     monkeypatch.setattr(an, "_auto_zapisz_backtest", lambda *a, **k: None)
+    monkeypatch.setattr("footstats.ai.rag.retrieve_relevant_lessons", lambda *a, **k: [])
 
     # NIEPUSTA lista: przy pustej funkcja wychodzi wczesniej i typera nie wola,
     # wiec test przechodzilby nie sprawdzajac niczego (zlapane mutacja 31.08).
