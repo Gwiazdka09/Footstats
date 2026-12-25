@@ -46,9 +46,9 @@ class TestLambda:
         df = _df_hist(30)
         result = _lambda(df, "Bayern", as_home=True)
         # Bayern gra co 5 meczów (teams[0]), przy 30 meczach ma 6 home meczów
-        if result is not None:
-            assert isinstance(result, float)
-            assert result >= 0.0
+        assert result is not None
+        assert isinstance(result, float)
+        assert result >= 0.0
 
     def test_as_home_vs_away(self):
         df = _df_hist(30)
@@ -120,30 +120,30 @@ class TestPredictSingle:
     def test_wystarczajaco_historii_zwraca_dict(self):
         hist = _df_hist(30)
         result = predict_single(hist, "Bayern", "Dortmund")
-        if result is not None:
-            assert "tip" in result
-            assert "conf" in result
-            assert "lh" in result
-            assert "la" in result
-            assert "over25" in result
+        assert result is not None
+        assert "tip" in result
+        assert "conf" in result
+        assert "lh" in result
+        assert "la" in result
+        assert "over25" in result
 
     def test_tip_z_zbioru(self):
         hist = _df_hist(30)
         result = predict_single(hist, "Bayern", "Dortmund")
-        if result is not None:
-            assert result["tip"] in ("1", "X", "2")
+        assert result is not None
+        assert result["tip"] in ("1", "X", "2")
 
     def test_conf_w_zakresie(self):
         hist = _df_hist(30)
         result = predict_single(hist, "Bayern", "Dortmund")
-        if result is not None:
-            assert 0.0 <= result["conf"] <= 1.0
+        assert result is not None
+        assert 0.0 <= result["conf"] <= 1.0
 
     def test_over25_w_zakresie(self):
         hist = _df_hist(30)
         result = predict_single(hist, "Bayern", "Dortmund")
-        if result is not None:
-            assert 0.0 <= result["over25"] <= 1.0
+        assert result is not None
+        assert 0.0 <= result["over25"] <= 1.0
 
     def test_nieznane_druzyny_zwraca_none(self):
         hist = _df_hist(30)

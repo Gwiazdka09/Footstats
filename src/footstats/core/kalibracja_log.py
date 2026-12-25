@@ -23,6 +23,7 @@ Rozdzielone są więc dwie rzeczy, dotąd sklejone:
 from __future__ import annotations
 
 import logging
+from functools import lru_cache
 
 import psycopg2
 
@@ -81,8 +82,14 @@ def _wartosci_ramion(kandydat: dict) -> tuple:
     return tuple(wartosci)
 
 
+@lru_cache(maxsize=1)
 def init_kalibracja_log() -> None:
-    """Tworzy tabelę jeśli nie istnieje. Bezpieczne przy wielokrotnym wywołaniu."""
+    """Tworzy tabelę jeśli nie istnieje. Raz na proces.
+
+    Każdy `ALTER TABLE` bierze blokadę ACCESS EXCLUSIVE, nawet gdy kolumna już jest,
+    więc ponawianie ich przy każdym zapisie wstrzymywało równoległe odczyty.
+    `lru_cache` nie zapamiętuje wyjątku: po awarii bazy próbujemy ponownie.
+    """
     with _connect() as conn:
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS model_log (

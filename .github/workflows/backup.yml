@@ -53,7 +53,7 @@ jobs:
           gcloud storage ls gs://${{ secrets.BUCKET_NAME }}/backups/ \
             | grep -E "(prod|neon)_[0-9]" \
             | while read f; do
-                FDATE=$(echo "$f" | grep -oP '\d{8}')
+                FDATE=$(basename "$f" | grep -oP '^(prod|neon)_\K\d{8}')
                 if [[ "$FDATE" < "$CUTOFF" ]]; then
                   gcloud storage rm "$f"
                 fi

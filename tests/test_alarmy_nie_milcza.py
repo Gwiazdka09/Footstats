@@ -119,9 +119,9 @@ def test_wiadomosc_do_uzytkownika_loguje_blad_bazy(monkeypatch, caplog, bez_wysy
 def test_wiadomosc_do_uzytkownika_nie_lapie_wszystkiego(monkeypatch, bez_wysylki):
     """`except Exception` ukrywalby tez blad w NASZYM kodzie (literowka, zly typ).
     Takie maja krzyczec, nie znikac w 'return False'."""
-    _podstaw_baze(monkeypatch, KeyboardInterrupt())
+    _podstaw_baze(monkeypatch, AttributeError("literowka w naszym kodzie"))
 
-    with pytest.raises(KeyboardInterrupt):
+    with pytest.raises(AttributeError):
         tg.send_message_to_user(1, "test")
 
 

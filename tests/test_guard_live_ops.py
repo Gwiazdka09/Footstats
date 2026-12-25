@@ -48,6 +48,13 @@ def _odpal(command: str, env_extra: dict | None = None) -> int:
 @pytest.mark.parametrize("komenda", [
     "python -m footstats.daily_agent --faza final",
     "python -m footstats.daily_agent --faza=final --dry-run",
+    "python -m footstats.daily_agent",
+    "python -m footstats.daily_agent --faza draft",
+    "python -m footstats.daily_agent --faza draft; echo --dry-run",
+    "python -m footstats.operator_agent --only pipeline",
+    "JOB_PHASE=draft ./scripts/run_job.sh",
+    "bash scripts/run_job.sh",
+    "python scripts/settle_coupons.py --days 3",
     "python src/footstats/daily_agent.py --faza final",
     "python -m footstats.evening_agent",
 ])
@@ -58,7 +65,10 @@ def test_live_pipeline_jest_blokowany(komenda):
 # ── co ma przechodzic ───────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("komenda", [
-    "python -m footstats.daily_agent --faza draft",
+    "python -m footstats.daily_agent --faza draft --dry-run",
+    "python scripts/settle_coupons.py --days 3 --dry",
+    "python -m footstats.operator_agent --only pipeline --dry-run",
+    "cat scripts/run_job.sh",
     "pytest tests/test_evening_agent.py -v",
     "git status",
 ])

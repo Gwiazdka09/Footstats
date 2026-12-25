@@ -942,6 +942,17 @@ def main():
 
     args = _build_parser().parse_args()
 
+    # Migracje przy starcie joba — dotad robilo je WYLACZNIE `api/main.py`, wiec
+    # kolejnosc wdrozenia (najpierw API, potem joby) byla niepisanym warunkiem
+    # poprawnosci. Job wdrozony pierwszy padal na brakujacej kolumnie i zabieral
+    # ze soba caly dzienny przebieg, nie tylko rozliczenia. Idempotentne.
+    # PRZED pierwszym odczytem bazy: konto operatora, saldo i stop-loss tez jej uzywaja.
+    try:
+        from footstats.db.migrations import run_migrations
+        run_migrations()
+    except (OSError, ValueError, RuntimeError, ImportError, psycopg2.Error) as e:
+        log.error("Migracje pominięte przy starcie joba: %s", e)
+
     # Pilot rozrzutu kursow — PRZED sprawdzeniami stop-loss, bo zbieranie kwot
     # nie ma zwiazku z obstawianiem i ma sie odbyc takze wtedy, gdy agent jest
     # zapauzowany. Nie moze wywrocic potoku (patrz _zbierz_migawke_kursow).
@@ -1012,16 +1023,6 @@ def main():
         f"Horyzont: {args.dni} dni  |  Stawka A: {args.stawka} PLN  |  Stawka B: {args.stawka_b} PLN  |  Bankroll: {current_bankroll} PLN",
         border_style="cyan",
     ))
-
-    # Migracje przy starcie joba — dotad robilo je WYLACZNIE `api/main.py`, wiec
-    # kolejnosc wdrozenia (najpierw API, potem joby) byla niepisanym warunkiem
-    # poprawnosci. Job wdrozony pierwszy padal na brakujacej kolumnie i zabieral
-    # ze soba caly dzienny przebieg, nie tylko rozliczenia. Idempotentne.
-    try:
-        from footstats.db.migrations import run_migrations
-        run_migrations()
-    except (OSError, ValueError, RuntimeError, ImportError, psycopg2.Error) as e:
-        log.error("Migracje pominięte przy starcie joba: %s", e)
 
     # Krok 0: Auto-update wynikow pending meczow (pomijamy w dry-run)
     _sep("KROK 0 — Auto-update wynikow")

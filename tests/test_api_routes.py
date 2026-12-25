@@ -71,7 +71,7 @@ def test_cors_allowed_origin():
 
 
 def test_login_rate_limit():
-    for _ in range(5):
-        client.post("/api/auth/login", json={"username": "x", "password": "x"})
-    resp = client.post("/api/auth/login", json={"username": "x", "password": "x"})
-    assert resp.status_code in (401, 429)
+    kody = [client.post("/api/auth/login", json={"username": "x", "password": "x"}).status_code
+            for _ in range(11)]
+    assert kody[:10] == [401] * 10
+    assert kody[10] == 429

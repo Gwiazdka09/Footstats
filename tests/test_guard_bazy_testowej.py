@@ -85,7 +85,7 @@ def test_smiec_zamiast_url_nie_wywala_sesji():
     """Guard biegnie w `pytest_configure`. Wyjątek tutaj wysadziłby CAŁĄ sesję
     komunikatem o parsowaniu zamiast o bazie."""
     for smiec in ("nie-url", "://", "postgresql://"):
-        assert _powod_odmowy(smiec) is not None or True  # ma nie rzucać
+        assert _powod_odmowy(smiec) is not None
 
 
 def test_obejscie_jest_jawna_zmienna_a_nie_ukryta_flaga():

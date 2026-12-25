@@ -41,3 +41,10 @@ tests/
 # footstats_backtest.db jest wykluczony wyzej. Bez niego kanal team-news
 # jest martwy (patrz Dockerfile.jobs).
 !data/player_stats.json
+
+# Lokalne artefakty: node_modules z Windows nadpisywało linuksowe z `npm ci`.
+**/node_modules/
+src/footstats/gui/dist/
+cache/
+.backups/
+docs/

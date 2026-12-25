@@ -1505,7 +1505,7 @@ Pliki nieprzeczytane: brak (wszystkie 4 pliki z zakresu `scrapers-4` przeczytane
 - Pewność: wysoka
 
 ### G-scrapers-4-7 · `enriched.pobierz_forme_xg` woła wycofane API Bzzoiro v1 (ciche 410), a na v2 zawsze odwraca `xg_for`/`xg_against` dla gospodarza
-- Status: ODŁOŻONE — `enriched.py` martwy (tylko eksport w `scrapers/__init__.py`, brak wołających)
+- Status: NIEAKTUALNE — `enriched.py` martwy (tylko eksport w `scrapers/__init__.py`, brak wołających) (25.12: moduł już usunięty z repo)
 - Miejsce: [enriched.py:207-220](file:///F:/bot/Footstats/src/footstats/scrapers/enriched.py#L207-L220) oraz [enriched.py:281-294](file:///F:/bot/Footstats/src/footstats/scrapers/enriched.py#L281-L294) (por. [bzzoiro.py:19,43,196-197](file:///F:/bot/Footstats/src/footstats/scrapers/bzzoiro.py#L19-L43))
 - Kod:
   ```python
@@ -1522,7 +1522,7 @@ Pliki nieprzeczytane: brak (wszystkie 4 pliki z zakresu `scrapers-4` przeczytane
 - Pewność: wysoka
 
 ### G-scrapers-4-8 · `enriched.pobierz_kontuzje` używa nieobsługiwanego filtra `?name=` w football-data.org v4 (bierze `teams[0]` dla każdego klubu) i nieistniejącego pola `status`
-- Status: ODŁOŻONE — `enriched.py` martwy
+- Status: NIEAKTUALNE — `enriched.py` martwy (25.12: moduł już usunięty z repo)
 - Miejsce: [enriched.py:105-124](file:///F:/bot/Footstats/src/footstats/scrapers/enriched.py#L105-L124) oraz [enriched.py:149-155](file:///F:/bot/Footstats/src/footstats/scrapers/enriched.py#L149-L155)
 - Kod:
   ```python
@@ -1536,7 +1536,7 @@ Pliki nieprzeczytane: brak (wszystkie 4 pliki z zakresu `scrapers-4` przeczytane
 - Pewność: wysoka
 
 ### G-scrapers-4-9 · `enriched.pobierz_konferencje` woła `feedparser.parse(url)` bez timeoutu (`TIMEOUT_S = 8` martwe), nie łapie `OSError`/`TypeError`, a klucze API zamraża przy imporcie
-- Status: ODŁOŻONE — `enriched.py` martwy
+- Status: NIEAKTUALNE — `enriched.py` martwy (25.12: moduł już usunięty z repo)
 - Miejsce: [enriched.py:37-40](file:///F:/bot/Footstats/src/footstats/scrapers/enriched.py#L37-L40), [enriched.py:185-202](file:///F:/bot/Footstats/src/footstats/scrapers/enriched.py#L185-L202) oraz [enriched.py:354-358](file:///F:/bot/Footstats/src/footstats/scrapers/enriched.py#L354-L358)
 - Kod:
   ```python
@@ -1567,7 +1567,7 @@ Pliki nieprzeczytane: brak (wszystkie 4 pliki z zakresu `scrapers-4` przeczytane
 - Koszt/ryzyko: mały — jedna funkcja klucza cache + aktualizacja dwóch linii odczytu w `poisson.py`.
 
 ### P-scrapers-4-3 · Konsolidacja `enriched.py` na `BzzoiroClient` v2 i `requests` z timeoutem (albo jawne wycofanie modułu)
-- Status: ODŁOŻONY — wolę jawne wycofanie `enriched.py` osobnym PR-em
+- Status: NIEAKTUALNY — wolę jawne wycofanie `enriched.py` osobnym PR-em (25.12: moduł już usunięty z repo)
 - Miejsce: [enriched.py:91-315](file:///F:/bot/Footstats/src/footstats/scrapers/enriched.py#L91-L315)
 - Pomysł: Zamiast utrzymywać w `enriched.py` osobną, rozjechaną kopię klientów Bzzoiro (martwe v1) i football-data.org (błędny endpoint `/teams/?name=`, brak `_rate_guard`), sprawdzić, czy moduł ma jeszcze aktywnych konsumentów: jeśli tak — delegować xG do istniejącego `BzzoiroClient` (v2) z czytaniem kluczy w czasie wywołania, pobierać RSS przez `requests.get(url, timeout=TIMEOUT_S)` przed `feedparser.parse(r.content)` i usunąć martwe `pobierz_kontuzje` na football-data.org; jeśli nie jest nigdzie używany w produkcji — usunąć/zarchiwizować moduł zamiast trzymać trzy uszkodzone integracje.
 - Zysk: Jednym ruchem zamyka `G-scrapers-4-7`, `G-scrapers-4-8` i `G-scrapers-4-9`, usuwa duplikację klientów HTTP oraz ryzyko nieskończonego zawieszenia na `feedparser.parse(url)`; mierzalne brakiem wywołań martwego `/api/` (v1) Bzzoiro w repo oraz testem z wymuszonym timeoutem RSS.
@@ -2035,7 +2035,7 @@ Pliki nieprzeczytane: brak (w `data_fetcher.py` brak krytycznych błędów produ
 - Pewność: wysoka
 
 ### G-rdzen-1-7 · `utils/safe_http.BezpiecznyHTTP.get`: wyciek sekretów z `url`/`params` w logach błędów i niespójny kontrakt po wyczerpaniu retry
-- Status: ODŁOŻONE — `BezpiecznyHTTP` martwy (tylko re-eksport w `utils/logging.py`, zero wołających); kandydat do usunięcia
+- Status: NIEAKTUALNE — `BezpiecznyHTTP` martwy (tylko re-eksport w `utils/logging.py`, zero wołających); kandydat do usunięcia (25.12: moduł już usunięty z repo)
 - Miejsce: src/footstats/utils/safe_http.py:47-48, 90-112
 - Kod:
   ```python
@@ -2079,7 +2079,7 @@ Pliki nieprzeczytane: brak (w `data_fetcher.py` brak krytycznych błędów produ
 - Pewność: wysoka
 
 ### G-rdzen-1-10 · `weekly_report`: ignoruje `db_path` (łączy się z prod PG), psuje ROI otwartymi/VOID kuponami, miesza userów i cicho połyka błędy
-- Status: ODŁOŻONE — `weekly_report` nie ma wołających w `src/`
+- Status: NIEAKTUALNE — `weekly_report` nie ma wołających w `src/` (25.12: moduł już usunięty z repo)
 - Miejsce: src/footstats/weekly_report.py:19-51, 76-86, 102
 - Kod:
   ```python
@@ -2169,7 +2169,7 @@ Pliki nieprzeczytane: brak (w `data_fetcher.py` brak krytycznych błędów produ
 - Koszt/ryzyko: średni — wymaga jednorazowego `setWebhook` i nowego routera w `api/`, bez zmian w schemacie bazy i GUI.
 
 ### P-rdzen-1-2 · Sanityzacja sekretów, guard SSRF i spójny kontrakt błędów w `utils/safe_http.py`
-- Status: ODŁOŻONY — `safe_http` martwy; prościej usunąć niż utwardzać
+- Status: NIEAKTUALNY — `safe_http` martwy; prościej usunąć niż utwardzać (25.12: moduł już usunięty z repo)
 - Miejsce: src/footstats/utils/safe_http.py:21-115
 - Pomysł: Wprowadzić w `BezpiecznyHTTP.get()` maskowanie wartości parametrów query i tokenów w URL/wyjątkach przed każdym logiem (wzorem `opisz_blad_bez_tokena`), walidację schematu/hosta (`https://` + odrzucenie prywatnych zakresów i `169.254.169.254`), respektowanie nagłówka `Retry-After` (z górnym capem) przy 429 oraz jawny parametr `raise_on_error: bool = False`.
 - Zysk: Domyka wyciek kluczy API w Cloud Logging i ryzyko SSRF, a dzięki spójnemu kontraktowi pozwala stopniowo zastąpić powielone wywołania `requests.get` w scraperach jedną przetestowaną warstwą. Mierzalne testem jednostkowym weryfikującym brak sekretów z `params`/`url` w przechwyconych logach błędów.
@@ -2464,3 +2464,28 @@ Przejrzane 13 używanych skryptów; jednorazowe pomiary i `archive/` pominięte.
 | G-alarm-3 | Puste nazwy lig i puchary dają stały alarm | NAPRAWIONE — PR #181, lista lig z datasetu |
 | G-szum-1 | Każdy błąd importu embeddingów uznany za celowe wyłączenie | NAPRAWIONE — PR #183 |
 | G-szum-2 | Odmowa TheSportsDB odcina też zapisane dni | NAPRAWIONE — PR #183 |
+
+## Wdrożenie i testy — przegląd 25.12.2026 (PR #184)
+
+| ID | Uwaga | Status |
+|---|---|---|
+| G-infra-1 | Migracje w jobie po pierwszych odczytach bazy | NAPRAWIONE |
+| G-infra-2 | Wdrożenie zielone mimo martwej bazy | NAPRAWIONE |
+| G-infra-3 | Ponowione stare uruchomienie cofa joby | NAPRAWIONE (joby); tag `:latest` w API bez zmian, bo wdrażamy po SHA |
+| G-infra-4 | 31 ALTER-ów z blokadą przy każdym zapisie | NAPRAWIONE (raz na proces); przeniesienie do migracji ODŁOŻONE |
+| G-infra-5 | Uszkodzona kopia bazy w GCS, retencja po nazwie koszyka | NAPRAWIONE |
+| G-infra-6 | PR z danymi bez CI | NAPRAWIONE (testy danych w tym samym zadaniu) |
+| G-infra-7 | Lokalne artefakty w obrazach | NAPRAWIONE |
+| G-infra-8 | SIGTERM nie dochodzi do uvicorna | NAPRAWIONE (API); job bez zmian, `exec` usunąłby końcowy wpis z kodem wyjścia |
+| G-infra-9 | Brak ręcznego wdrożenia i dwóch sekretów Telegrama | NAPRAWIONE; `RESEND_API_KEY` i `FRONTEND_URL` nie istnieją na serwerze: decyzja użytkownika |
+| G-infra-10 | Koszt obrazów, Node 20 | CZĘŚCIOWO: Node 22. Polityka czyszczenia już działa od listopada; `paths-ignore` ODRZUCONE, bo krok „HEAD main” pomijałby wtedy wdrożenie po commicie z samą dokumentacją |
+| G-testy-1 | Hook przepuszczał draft i rozliczanie na prod | NAPRAWIONE |
+| G-testy-2 | Tryb integracyjny zdejmował blokadę sieci | NAPRAWIONE |
+| G-testy-3 | Test CAS nie wywoływał wyścigu | NAPRAWIONE |
+| G-testy-4 | Test limitu logowania przechodził bez limitera | NAPRAWIONE częściowo: limit; trasy z tokenem dalej bez bazy |
+| G-testy-5 | Puste testy cache | NAPRAWIONE |
+| G-testy-6 | `or True` w asercji | NAPRAWIONE |
+| G-testy-7 | `KeyboardInterrupt` zamiast wyjątku | NAPRAWIONE |
+| G-testy-8 | Asercje za `if wynik is not None` | NAPRAWIONE |
+| G-testy-9 | Testy kart czytały prawdziwy parquet | NAPRAWIONE |
+| G-testy-10 | `importlib.reload` w teście | NAPRAWIONE |

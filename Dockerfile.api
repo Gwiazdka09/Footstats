@@ -1,7 +1,7 @@
 # Dockerfile.api — FastAPI server image (no Playwright)
 
 # --- Stage 1: build React GUI (gui/dist) ---
-FROM node:20-slim AS gui-build
+FROM node:22-slim AS gui-build
 WORKDIR /gui
 COPY src/footstats/gui/package.json src/footstats/gui/package-lock.json ./
 RUN npm ci --legacy-peer-deps
@@ -66,4 +66,5 @@ USER app
 
 EXPOSE 8000
 
-CMD uvicorn footstats.api.main:app --host 0.0.0.0 --port ${PORT:-8000}
+# exec: uvicorn jako PID 1 dostaje SIGTERM i domyka trwające żądania.
+CMD ["sh", "-c", "exec uvicorn footstats.api.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

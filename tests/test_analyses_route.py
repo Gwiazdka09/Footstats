@@ -12,6 +12,7 @@ def _bez_fotmoba(monkeypatch):
     """Skład z FotMob = sieć; domyślnie "nie wiemy" (None) → karta bez filtra."""
     monkeypatch.setattr(analyses.sklad_fotmob, "aktualny_sklad", lambda n: None)
     monkeypatch.setattr(analyses.sklad_fotmob, "przygotuj_sklady", lambda n: None)
+    monkeypatch.setattr(analyses, "_zbior", lambda: None)  # bez prawdziwego parquetu
 
 
 _EVENTS = [

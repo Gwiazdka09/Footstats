@@ -354,3 +354,44 @@ Przed końcem zbierania pokazuje tylko licznik.
 **Do zrobienia razem z zemstą:** twierdza, H2H i zmęczenie w `quick_picks` dostają surowe nazwy
 klubów, więc przy innej pisowni korekta po cichu nie działa. Naprawa włączyłaby też szkodliwą
 zemstę, dlatego najpierw `ZEMSTA_BONUS=1.0`, potem nazwy.
+
+## 25.12.2026: stan modelu i odrzucona korekta pewności 1X2
+
+Zapisane prawdopodobieństwa, jeden wiersz na mecz, bez dogrywek i karnych (n=4006). Typ #1 trafia
+54,0% przy deklarowanych 50,5% (+3,5 pp, z=4,53), Over 2.5: 55,8% przy 53,9% (+1,9 pp, z=2,46).
+Czysty Poisson zaniża Over 2.5 o 5,8 pp (n=1853). Grudzień: 47,7% przy 49,9% na n=365, w granicach szumu.
+
+Sprawdzona korekta: p^b po normalizacji. Kryterium przed policzeniem: dopasowanie na ocenach sprzed
+1.11, test na 1.11–17.12, log-loss lepszy o ≥0,003 i z≥2,0.
+
+| Wiersze | b | test n | poprawa log-loss | z | luka typu #1 |
+|---|---|---|---|---|---|
+| poisson-dc | 1,35 | 903 | −0,0003 | −0,06 | +2,8 → −2,5 pp |
+| wszystkie | 1,27 | 1073 | +0,0001 | +0,03 | +2,6 → −1,6 pp |
+
+**ODRZUCONA.** Korekta z jesieni przestrzeliwuje na nowych meczach. Zaniżona pewność faworytów jest
+realna, ale jej wielkość się zmienia. Nie ponawiać na tych samych danych.
+
+## 25.12.2026: mecze starej kadry i świeżość danych (offline, sama historia goli)
+
+Pytanie użytkownika: po transferach stary klub to inna drużyna, a `sily_ligowe` bierze do 30 meczów
+u siebie i 30 na wyjeździe z równą wagą. Kryterium przed policzeniem: wybór wariantu na meczach
+2022-07–2025-06 (n=29 074), jeden test na 2025-07–2026-12-17 (n=13 862), 30 lig jesień–wiosna;
+1X2 lepsze o ≥0,003 i z≥2,0, Over 2.5 z>−1,5.
+
+| Wariant | wybór 1X2 | wybór Over 2.5 |
+|---|---|---|
+| poprzednie sezony ×0,5 | +0,0018 (z=4,08) | −0,0006 (z=−1,45) |
+| poprzednie sezony ×0,25 | −0,0023 | −0,0066 |
+| połowienie co 365 dni | −0,0004 | −0,0030 |
+| połowienie co 180 dni | −0,0091 | −0,0120 |
+
+**Test ×0,5:** 1X2 +0,0024 (z=3,65), Over 2.5 −0,0007 (z=−1,20). Efekt się powtarza, ale nie sięga
+progu 0,003, więc **nie wchodzi**. Pomiar był bez strzałów i bez ramienia rynku (waga 0,70), które
+część zysku wchłonie. Kandydat na później; współczynnika nie stroić na tym samym oknie testowym.
+
+**Świeżość historii** (produkcyjny `predict_match`, ten sam mecz, historia sprzed 5 i 40 dni, n=1598):
+stara gorsza o 0,0106 log-loss 1X2 (z=1,72) i 0,0055 Over 2.5 (z=1,29). Kierunek zgodny
+z oczekiwaniem, ale bez istotności.
+Od 24.12 (#168) `dolej_swieze` dokłada nowe wyniki w trakcie działania: przebieg z 24.12 dodał 203
+mecze, do 21.12. Opóźniony PR z danymi nie zatrzymuje już historii.

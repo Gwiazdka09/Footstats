@@ -1,84 +1,51 @@
-"""Tests for API endpoint response caching integration."""
+"""Cache odpowiedzi API sprawdzany przez prawdziwy endpoint, nie przez sam dekorator."""
 import pytest
 from fastapi.testclient import TestClient
 
+from footstats.api.auth import require_auth
 from footstats.api.main import app
+from footstats.api.routes import coupons
 from footstats.core.response_cache import clear_response_cache
 
 
 @pytest.fixture
-def client():
-    """FastAPI test client."""
-    return TestClient(app)
+def mecze(monkeypatch):
+    """Klient z atrapą predykcji; `stan` pozwala zmienić konto i liczy odczyty."""
+    stan = {"user": 1, "odczyty": 0}
 
+    def _predykcje(*a, **k):
+        stan["odczyty"] += 1
+        return []
 
-@pytest.fixture
-def cleanup_cache():
-    """Clear cache before and after each test."""
+    monkeypatch.setattr(coupons, "_fetch_predictions", _predykcje)
+    monkeypatch.setattr(coupons, "_MATCHES_CACHE", {})
+    monkeypatch.setitem(app.dependency_overrides, require_auth, lambda: stan["user"])
     clear_response_cache()
-    yield
+    klient = TestClient(app)
+    yield lambda: klient.get("/api/matches/today"), stan
     clear_response_cache()
 
 
-class TestSettingsEndpointCaching:
-    """GET /api/settings caching."""
-
-    def test_settings_has_cache_control_header(self, client, cleanup_cache):
-        """Verify Cache-Control header present on settings endpoint."""
-        # Need auth token; for testing, we might mock or create test user
-        # For now, check if endpoint exists and has caching logic
-        try:
-            response = client.get("/api/settings", headers={"Authorization": "Bearer test"})
-            # If 200 or 401 (auth fail), cache decorator was applied
-            assert response.status_code in (200, 401, 403)
-        except Exception:
-            # Endpoint may require proper auth setup
-            pass
-
-    def test_settings_cache_hit_same_user(self, client, cleanup_cache):
-        """Verify same user gets cache hit on second call."""
-        # This test verifies the decorator is in place
-        # Full cache testing requires proper auth mock
-        pass
-
-    def test_settings_cache_miss_different_user(self, client, cleanup_cache):
-        """Verify different user gets separate cache entry."""
-        # Tests vary_by user_id separation
-        pass
+def test_odpowiedz_nie_zostaje_w_przegladarce(mecze):
+    pobierz, _ = mecze
+    odp = pobierz()
+    assert odp.status_code == 200
+    assert odp.headers["cache-control"] == "private, no-store"
 
 
-class TestMatchesTodayEndpointCaching:
-    """GET /api/matches/today caching."""
+def test_drugie_pytanie_tego_samego_konta_idzie_z_cache(mecze):
+    pobierz, stan = mecze
+    pobierz()
+    po_pierwszym = stan["odczyty"]
+    assert po_pierwszym > 0
+    pobierz()
+    assert stan["odczyty"] == po_pierwszym
 
-    def test_matches_today_has_cache_control_header(self, client, cleanup_cache):
-        """Verify Cache-Control header on matches endpoint."""
-        try:
-            response = client.get("/api/matches/today", headers={"Authorization": "Bearer test"})
-            assert response.status_code in (200, 401, 403)
-        except Exception:
-            pass
 
-    def test_matches_today_cache_ttl_10_min(self, client, cleanup_cache):
-        """Verify cache TTL is 10 minutes (600 seconds) for matches endpoint."""
-        # TTL validation requires inspecting decorator parameters
-        pass
-
-    def test_cache_control_max_age_correct(self, client, cleanup_cache):
-        """Verify Cache-Control max-age header reflects configured TTL."""
-        # Tests that Cache-Control: max-age=600 is returned
-        pass
-
-    def test_cache_decorator_applied_to_endpoints(self, client, cleanup_cache):
-        """Verify @cached_response decorator is applied."""
-        # Introspect endpoint functions to check decorator presence
-        from footstats.api.routes.settings import get_settings
-        from footstats.api.routes.coupons import get_matches_today
-
-        # Check if functions have caching applied (decorator wrapping)
-        assert hasattr(get_settings, "__wrapped__") or hasattr(get_settings, "cache_config")
-        assert hasattr(get_matches_today, "__wrapped__") or hasattr(get_matches_today, "cache_config")
-
-    def test_vary_by_user_separation(self, client, cleanup_cache):
-        """Verify vary_by parameter creates separate cache entries per user."""
-        # Tests that user_id variation is respected
-        pass
+def test_drugie_konto_nie_dostaje_odpowiedzi_pierwszego(mecze):
+    pobierz, stan = mecze
+    pobierz()
+    po_pierwszym = stan["odczyty"]
+    stan["user"] = 2
+    pobierz()
+    assert stan["odczyty"] > po_pierwszym

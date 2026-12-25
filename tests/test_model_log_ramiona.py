@@ -187,7 +187,7 @@ def test_init_dodaje_kolumny_ramion_idempotentnie(monkeypatch):
 
     monkeypatch.setattr(kl, "_connect", lambda: _Conn())
     kl.init_kalibracja_log()
-    kl.init_kalibracja_log()  # drugi raz — bez wyjatku
+    kl.init_kalibracja_log()  # raz na proces: ALTER blokuje tabele
     for kol in ("p_pois_home", "p_rynek_o25", "ensemble_w_rynek"):
         alter = f"ALTER TABLE model_log ADD COLUMN IF NOT EXISTS {kol} REAL"
-        assert wykonane.count(alter) == 2, kol
+        assert wykonane.count(alter) == 1, kol

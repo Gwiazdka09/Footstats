@@ -10,7 +10,8 @@ Bash uruchamia live agenta, skrypt wypisuje powód na stderr i zwraca exit 2 →
 Claude Code blokuje wywołanie. Escape hatch: ustaw FOOTSTATS_ALLOW_LIVE=1.
 
 Blokowane są WYŁĄCZNIE realne uruchomienia modułów (anchor na `footstats.<modul>`),
-nie testy (`tests/test_evening_agent.py`) ani faza draft (paper, bez prod-write).
+nie testy (`tests/test_evening_agent.py`). Faza draft też zapisuje kupon i wysyła
+Telegram, więc od 25.12.2026 z `daily_agent` przechodzi tylko podgląd `--dry-run`.
 """
 from __future__ import annotations
 
@@ -21,12 +22,18 @@ import sys
 
 # Anchor na `footstats.<modul>` (kropka) → NIE łapie `tests/test_evening_agent.py`.
 _LIVE_PATTERNS: tuple[str, ...] = (
-    # daily_agent tylko w fazie final (draft = paper, dozwolony)
+    # daily_agent w fazie final — także z --dry-run
     r"footstats\.daily_agent\b.*--faza[ =]+final",
     r"footstats[/\\]daily_agent\.py\b.*--faza[ =]+final",
     # evening_agent zawsze pisze do prod (settlement + Telegram)
     r"-m[ =]+footstats\.evening_agent\b",
     r"footstats[/\\]evening_agent\.py\b",
+    # daily_agent bez --dry-run w dowolnej fazie: kupon do bazy + Telegram
+    r"-m[ =]+footstats\.daily_agent\b(?![^;&|\n]*--dry-run)",
+    r"-m[ =]+footstats\.operator_agent\b(?![^;&|\n]*--dry-run)",
+    # start joba i rozliczanie wprost na bazie z DATABASE_URL
+    r"(?:^|[;&|]\s*|\bbash\s+|=\w+\s+)(?:\./)?scripts[/\\]run_job\.sh\b",
+    r"\bpython[\w.]*\s+(?:\./)?scripts[/\\]settle_coupons\.py\b(?![^;&|\n]*--dry\b)",
 )
 
 # Furtka jako przypisanie powłokowe, nie dowolna wzmianka: `echo
