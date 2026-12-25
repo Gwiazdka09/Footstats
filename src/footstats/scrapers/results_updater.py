@@ -171,7 +171,8 @@ def _liga_ids_dla_nazwy(league_str: str) -> list[int]:
 # zamyka kupony po 10 dniach, a `HORYZONT_ZRODEL_DNI` konczy szukanie po 30.
 # Prog ma odcinac zapytania BEZ SENSU, a nie te bez odpowiedzi — po Pro te dwa
 # zbiory przestaly byc tym samym.
-AF_HORYZONT_DNI = int(os.getenv("AF_HORYZONT_DNI", "30"))
+AF_HORYZONT_DOMYSLNY = 30
+AF_HORYZONT_DNI = int(os.getenv("AF_HORYZONT_DNI", str(AF_HORYZONT_DOMYSLNY)))
 
 
 def data_w_zasiegu_af(date_str: str, dzis: date | None = None) -> bool:

@@ -34,15 +34,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Python 3.11
+      - name: Set up Python 3.12
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: "3.12"
 
       - name: Install runtime deps
         run: |
           python -m pip install --upgrade pip
-          pip install pandas pyarrow requests
+          pip install -e ".[dev,api,ai]"
 
       # Cache per sezon (`fdco_<liga>_<sezon>.parquet`) nie jest w repo, więc
       # runner pobiera wszystkie sezony od zera. To ~90 małych CSV-ek.
@@ -74,6 +74,15 @@ jobs:
           maks = po["date"].max() if len(po) else "brak"
           print(f"::notice::dataset {len(przed)} -> {len(po)} meczow, ostatni {maks}")
           PY
+
+      # PR otwarty przez GITHUB_TOKEN nie uruchamia CI, więc nowe dane sprawdzamy tutaj.
+      # Rozszczepiona nazwa klubu wyszłaby inaczej dopiero po scaleniu, czerwonym main.
+      - name: Sprawdź nowe dane
+        env:
+          DATABASE_URL: ""
+        run: |
+          python -m pytest -q tests/test_rozszczepienia.py tests/test_whitelist_pokrycie_datasetu.py \
+            tests/test_nazwy_klubow_2412.py tests/test_kolizje_skrotow_klubow.py
 
       # Świadomie bez gotowej akcji "create-pull-request": to zadanie ma prawo
       # zapisu do repo, więc im mniej obcego kodu w tym kroku, tym lepiej.

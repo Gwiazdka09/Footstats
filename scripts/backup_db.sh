@@ -50,10 +50,23 @@ echo "Using pg_dump: $PG_DUMP ($("$PG_DUMP" --version))"
 
 echo "Backing up $DB_HOST -> $DEST"
 # --no-owner/--no-privileges: zrzut przenośny (restore na dowolne konto/rolę).
-if "$PG_DUMP" "$DB_URL" --no-owner --no-privileges | gzip | gcloud storage cp - "$DEST"; then
-  gcloud storage cp "$DEST" "$LATEST"
-  echo "Backup complete: $DEST"
-else
-  echo "::error::pg_dump/upload nieudany dla $DB_HOST."
+# Najpierw plik lokalny: strumień prosto do GCS zostawiał przy błędzie pg_dump
+# 20-bajtowy, pusty gzip obok prawdziwych kopii.
+PLIK=$(mktemp)
+trap 'rm -f "$PLIK"' EXIT
+if ! "$PG_DUMP" "$DB_URL" --no-owner --no-privileges | gzip > "$PLIK"; then
+  echo "::error::pg_dump nieudany dla $DB_HOST — niczego nie wysłano."
   exit 1
 fi
+# Kompletny zrzut pg_dump kończy się tym znacznikiem.
+# Bez `| grep -q`: kończy czytanie po trafieniu, a z pipefail SIGPIPE odrzuciłby dobrą kopię.
+OGON=$(gzip -dc "$PLIK" | tail -n 20)
+if [[ "$OGON" != *"PostgreSQL database dump complete"* ]]; then
+  echo "::error::Zrzut z $DB_HOST jest niekompletny — niczego nie wysłano."
+  exit 1
+fi
+if ! gcloud storage cp "$PLIK" "$DEST" || ! gcloud storage cp "$DEST" "$LATEST"; then
+  echo "::error::Wysyłka kopii do GCS nieudana."
+  exit 1
+fi
+echo "Backup complete: $DEST"

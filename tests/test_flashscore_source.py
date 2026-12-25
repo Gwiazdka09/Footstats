@@ -6,7 +6,7 @@ Wszystkie testy mockują requests.get — zero realnych wywołań sieciowych
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -105,7 +105,7 @@ class TestGraceful:
     def test_data_poza_zasiegiem_mobi_zwraca_puste(self) -> None:
         src = FlashScoreSource()
         # Mobi obsługuje ~7 dni — data odległa o 365 dni jest poza zasięgiem.
-        mecze = src.fetch("2027-01-01")
+        mecze = src.fetch((date.today() + timedelta(days=365)).isoformat())
         assert mecze == []
 
     def test_niepoprawny_format_daty_zwraca_puste(self) -> None:

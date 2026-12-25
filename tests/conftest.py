@@ -177,20 +177,30 @@ def _patch_auth_db_when_no_database_url(monkeypatch):
     yield
 
 
+def _adresy_bazy_testowej() -> set[str]:
+    """Host z DATABASE_URL i jego adresy IP; pusty zbiór w trybie unit."""
+    import socket
+    from urllib.parse import urlsplit
+
+    host = urlsplit(os.environ.get("DATABASE_URL", "")).hostname
+    if not host:
+        return set()
+    try:
+        return {host} | {str(w[4][0]) for w in socket.getaddrinfo(host, None)}
+    except OSError:
+        return {host}
+
+
 @pytest.fixture(autouse=True)
 def _block_network(monkeypatch):
     """Siatka bezpieczeństwa: w trybie unit (brak DATABASE_URL) blokuj REALNE
     połączenia sieciowe (poza localhost). Wymusza mockowanie zewnętrznych usług
     (Neon/Groq/API-Football/FlashScore) i chroni przed przypadkowym zapisem do
-    prod / wywołaniem płatnego API. Gdy DATABASE_URL ustawiony → testy
-    integracyjne celowo łączą się z bazą, więc guard wyłączony.
+    prod / wywołaniem płatnego API. Gdy DATABASE_URL ustawiony, dochodzi do listy
+    WYŁĄCZNIE host tej bazy: Telegram, Groq czy Resend dalej są zablokowane.
     """
-    if os.environ.get("DATABASE_URL"):
-        yield
-        return
-
     import socket
-    _LOCAL = {"127.0.0.1", "localhost", "::1", "0.0.0.0", ""}
+    _LOCAL = {"127.0.0.1", "localhost", "::1", "0.0.0.0", ""} | _adresy_bazy_testowej()
     _real_connect = socket.socket.connect
     _real_connect_ex = socket.socket.connect_ex
 
@@ -253,9 +263,10 @@ def reset_ostrzezen_o_bazie():
 @pytest.fixture(autouse=True)
 def reset_ddl_raz_na_proces():
     """Czyści pamięć „tabele już założone” — każdy test ma własną bazę."""
-    from footstats.core import clv_tracker, coupon_tracker
+    from footstats.core import clv_tracker, coupon_tracker, kalibracja_log
     coupon_tracker.init_coupon_tables.cache_clear()
     clv_tracker._ensure_clv_column.cache_clear()
+    kalibracja_log.init_kalibracja_log.cache_clear()
     yield
 
 

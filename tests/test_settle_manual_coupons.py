@@ -387,12 +387,9 @@ def test_nie_dotyka_kuponow_ai(tmp_db, monkeypatch):
     assert stats["skipped"] == 0
 
 
-def test_cas_guard_nie_nadpisuje_recznie_rozliczonego(tmp_db, monkeypatch):
-    # Kupon już ręcznie rozliczony (WON) — SELECT bierze tylko ACTIVE, więc
-    # settle_manual_coupons w ogóle go nie dotyka (CAS chroniony przez filtr
-    # + expected_status="ACTIVE" w update_coupon_status).
+def test_rozliczony_kupon_nie_jest_ruszany(tmp_db, monkeypatch):
     _mock_link_leg_single(
-        monkeypatch, LinkResult(True, "exact", _prediction("2-0"), "Dopasowano")
+        monkeypatch, LinkResult(True, "exact", _prediction("0-2"), "Dopasowano")
     )
     cid = _insert_coupon(
         tmp_db, [{"home": "Legia", "away": "Lech", "tip": "1"}], status="WON"
@@ -400,9 +397,24 @@ def test_cas_guard_nie_nadpisuje_recznie_rozliczonego(tmp_db, monkeypatch):
 
     stats = settlement.settle_manual_coupons(dry_run=False, verbose=False)
 
-    row = _row(tmp_db, cid)
-    assert row["status"] == "WON"
+    assert _row(tmp_db, cid)["status"] == "WON"
     assert stats["settled"] == 0
+
+
+def test_cas_guard_nie_nadpisuje_recznie_rozliczonego(tmp_db, monkeypatch):
+    """Użytkownik rozlicza kupon sam, gdy automat jest już w trakcie: jego wynik zostaje."""
+    cid = _insert_coupon(tmp_db, [{"home": "Legia", "away": "Lech", "tip": "1"}])
+
+    def _link_i_reczne_rozliczenie(*a, **k):
+        with _SQLiteConn(tmp_db) as conn:
+            conn.execute("UPDATE coupons SET status = 'LOST' WHERE id = ?", (cid,))
+        return LinkResult(True, "exact", _prediction("2-0"), "Dopasowano")
+
+    monkeypatch.setattr(match_linker, "link_leg", _link_i_reczne_rozliczenie)
+
+    settlement.settle_manual_coupons(dry_run=False, verbose=False)
+
+    assert _row(tmp_db, cid)["status"] == "LOST"
 
 
 def test_zero_zewn_api(tmp_db, monkeypatch):

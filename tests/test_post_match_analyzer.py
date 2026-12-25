@@ -19,6 +19,9 @@ from pathlib import Path
 import pytest
 
 import footstats.ai.post_match_analyzer as pma
+# Import przed podstawieniem bazy: moduł wiąże `connect` przy pierwszym imporcie, więc
+# zaimportowany w trakcie testu zostałby z atrapą do końca całej suity.
+import footstats.ai.rag_embeddings  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 

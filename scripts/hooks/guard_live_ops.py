@@ -10,7 +10,8 @@ Bash uruchamia live agenta, skrypt wypisuje powód na stderr i zwraca exit 2 →
 Claude Code blokuje wywołanie. Escape hatch: ustaw FOOTSTATS_ALLOW_LIVE=1.
 
 Blokowane są WYŁĄCZNIE realne uruchomienia modułów (anchor na `footstats.<modul>`),
-nie testy (`tests/test_evening_agent.py`) ani faza draft (paper, bez prod-write).
+nie testy (`tests/test_evening_agent.py`). Faza draft też zapisuje kupon i wysyła
+Telegram, więc od 25.12.2026 z `daily_agent` przechodzi tylko podgląd `--dry-run`.
 """
 from __future__ import annotations
 
@@ -19,14 +20,27 @@ import os
 import re
 import sys
 
+# Interpreter z opcjami, ale bez `-m`: `python -m ruff check plik.py` tylko czyta plik.
+_PYTHON = r"\bpy(?:thon)?[\w.]*\s+(?:-(?:[XW]\s*\S+|(?!m\b)\w+)\s+)*"
+
+# Podgląd liczy się tylko jako osobny argument tej komendy. Flaga w komentarzu (`#`)
+# albo w nazwie pliku z przekierowania (`> x--dry-run.log`) niczego nie wyłącza.
+_BEZ_PODGLADU = r"(?![^;&|\n#<>]*[ \t](?:{}|--help)(?=[\s;&|)]|$))"
+
 # Anchor na `footstats.<modul>` (kropka) → NIE łapie `tests/test_evening_agent.py`.
 _LIVE_PATTERNS: tuple[str, ...] = (
-    # daily_agent tylko w fazie final (draft = paper, dozwolony)
+    # daily_agent w fazie final — także z --dry-run
     r"footstats\.daily_agent\b.*--faza[ =]+final",
     r"footstats[/\\]daily_agent\.py\b.*--faza[ =]+final",
     # evening_agent zawsze pisze do prod (settlement + Telegram)
     r"-m[ =]+footstats\.evening_agent\b",
     r"footstats[/\\]evening_agent\.py\b",
+    # daily_agent i operator_agent bez --dry-run: kupon do bazy + Telegram
+    r"-m[ =]+footstats\.(?:daily|operator)_agent\b" + _BEZ_PODGLADU.format("--dry-run"),
+    _PYTHON + r"(?:\S*[/\\])?footstats[/\\](?:daily|operator)_agent\.py\b" + _BEZ_PODGLADU.format("--dry-run"),
+    # start joba i rozliczanie wprost na bazie z DATABASE_URL
+    r"(?:^|[;&|(]\s*|\b(?:ba)?sh\s+(?:-\w+\s+)*|=\S+\s+)(?:[^\s;&|]*[/\\])?run_job\.sh\b",
+    _PYTHON + r"(?:\S*[/\\])?settle_coupons\.py\b" + _BEZ_PODGLADU.format("--dry"),
 )
 
 # Furtka jako przypisanie powłokowe, nie dowolna wzmianka: `echo

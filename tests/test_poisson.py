@@ -78,31 +78,30 @@ class TestWagiMecze:
 
 
 class TestPredictMatch:
-    def test_zwraca_dict_lub_none(self):
+    def test_zwraca_dict(self):
         df = _df_minimal(20)
         wynik = predict_match("Arsenal", "Chelsea", df)
-        assert wynik is None or isinstance(wynik, dict)
+        assert isinstance(wynik, dict)
 
     def test_wynik_ma_klucze(self):
         df = _df_minimal(20)
         wynik = predict_match("Arsenal", "Chelsea", df)
-        if wynik is not None:
-            assert "p_wygrana" in wynik
-            assert "p_remis" in wynik
-            assert "p_przegrana" in wynik
+        assert wynik is not None
+        assert "p_wygrana" in wynik
+        assert "p_remis" in wynik
+        assert "p_przegrana" in wynik
 
     def test_prawdopodobienstwa_sumuja_sie_do_1(self):
         df = _df_minimal(20)
         wynik = predict_match("Arsenal", "Chelsea", df)
-        if wynik is not None:
-            total = wynik["p_wygrana"] + wynik["p_remis"] + wynik["p_przegrana"]
-            assert abs(total - 100.0) < 0.5  # wartości w procentach (0-100)
+        assert wynik is not None
+        total = wynik["p_wygrana"] + wynik["p_remis"] + wynik["p_przegrana"]
+        assert abs(total - 100.0) < 0.5  # wartości w procentach (0-100)
 
     def test_za_malo_danych_zwraca_none(self):
         df = _df_minimal(2)
         wynik = predict_match("Arsenal", "Chelsea", df)
-        # Przy bardzo malej probce moze zwrocic None
-        assert wynik is None or isinstance(wynik, dict)
+        assert wynik is None
 
     def test_nieznane_druzyny(self):
         df = _df_minimal(20)

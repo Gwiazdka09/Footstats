@@ -103,12 +103,9 @@ def test_domyslny_prog_obejmuje_okno_zycia_kuponu():
     więc umierał jako VOID zamiast dostać wynik. Czytamy stałą z modułu (nie
     fixture), bo pytanie brzmi o DOMYŚLNĄ wartość.
     """
-    import importlib
-
     from footstats.core.coupon_settlement import VOID_AFTER_DAYS
 
-    swiezy = importlib.reload(ru)
-    assert swiezy.AF_HORYZONT_DNI > VOID_AFTER_DAYS
+    assert ru.AF_HORYZONT_DOMYSLNY > VOID_AFTER_DAYS
 
 
 # ── zapytania faktycznie nie wychodzą ───────────────────────────────────────

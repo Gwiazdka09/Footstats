@@ -202,7 +202,7 @@ jobs:
       - name: Verify health endpoint in container
         run: |
           docker run --rm -d -p 8000:8000 \
-            -e SECRET_KEY="test-secret-key-32-chars-long!!" \
+            -e JWT_SECRET="test-secret-key-32-chars-long!!" \
             -e ALLOWED_ORIGINS="http://localhost:3000" \
             --name footstats-ci footstats-api:ci
           sleep 8

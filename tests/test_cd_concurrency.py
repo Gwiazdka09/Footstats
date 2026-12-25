@@ -190,19 +190,20 @@ def test_kroki_po_deploy_maja_straznika_glowa() -> None:
     )
 
 
-def test_cd_jobs_nie_ma_straznika_glowa() -> None:
+def test_cd_jobs_porownuje_pliki_a_nie_sha() -> None:
     """cd-jobs ma paths-ignore: nowszy commit tylko z dokumentacją nie odpala jobów.
 
-    Strażnik HEAD pominąłby wtedy jedyne wdrożenie zmian kodu, więc go tu nie ma.
+    Porównanie SHA z HEAD pominęłoby wtedy jedyne wdrożenie zmian kodu. Dlatego
+    strażnik porównuje pliki i pomija dokładnie to, co pomija trigger.
     """
     # Arrange
-    kroki = _kroki("cd-jobs.yml")
-
-    # Act
-    glowa = [k for k in kroki if k.get("id") == "glowa"]
+    [glowa] = [k for k in _kroki("cd-jobs.yml") if k.get("id") == "glowa"]
+    # PyYAML czyta klucz `on` jako True
+    tresc = yaml.safe_load((KATALOG_WORKFLOW / "cd-jobs.yml").read_text(encoding="utf-8"))
+    pomijane = tresc[True]["push"]["paths-ignore"]
 
     # Assert
-    assert glowa == [], (
-        "cd-jobs.yml: nie dodawaj kroku `glowa` — cd-jobs ma paths-ignore, "
-        "strażnik HEAD pominąłby jedyne wdrożenie zmian kodu"
-    )
+    assert "git diff --quiet" in glowa["run"]
+    assert "ls-remote" not in glowa["run"]
+    for sciezka in pomijane:
+        assert f"':(exclude){sciezka.replace('**.md', '*.md')}'" in glowa["run"], sciezka

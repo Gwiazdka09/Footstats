@@ -3,6 +3,9 @@ name: CD — Deploy to Cloud Run
 on:
   push:
     branches: [main]
+  # Furtka awaryjna (rollback, zablokowane CI). Bramka CI niżej ją przewidywała,
+  # ale do 25.12.2026 samego triggera tu brakowało.
+  workflow_dispatch:
 
 # Wdrożenia API po kolei, nie równolegle. 19.10 trzy merge'e w minutę dały trzy
 # równoległe deploye — rewizją produkcyjną zostaje ten, który skończy się OSTATNI,
@@ -65,6 +68,20 @@ jobs:
           exit 1
 
 
+      # Ręczne wdrożenie omija bramkę CI, więc przyjmuje wyłącznie commity, które już
+      # są na main (także starsze: rollback). Kod z niescalonej gałęzi nie przejdzie.
+      - name: Ręczne wdrożenie tylko z main
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          STAN=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+          case "$STAN" in
+            identical|behind) echo "$GITHUB_SHA jest na main ($STAN)" ;;
+            *) echo "::error::$GITHUB_SHA nie jest na main ($STAN) — wdrożenie wstrzymane"; exit 1 ;;
+          esac
+
       - name: Authenticate to GCP
         uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
@@ -97,7 +114,8 @@ jobs:
             echo "::error::Nie udało się odczytać HEAD main (git ls-remote) — przerywam zamiast zgadywać"
             exit 1
           fi
-          if [ "$HEAD_MAIN" = "$GITHUB_SHA" ]; then
+          # Ręczne wdrożenie to świadomy wybór commita, także starszego (rollback).
+          if [ "$HEAD_MAIN" = "$GITHUB_SHA" ] || [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             echo "aktualny=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::Pomijam wdrożenie: $GITHUB_SHA nie jest już HEAD main ($HEAD_MAIN) — wdroży je nowszy run"
@@ -167,6 +185,8 @@ jobs:
             CRON_SECRET=CRON_SECRET:latest
             METRICS_TOKEN=METRICS_TOKEN:latest
             GROQ_API_KEY=GROQ_API_KEY:latest
+            TELEGRAM_BOT_TOKEN=TELEGRAM_BOT_TOKEN:latest
+            TELEGRAM_CHAT_ID=TELEGRAM_CHAT_ID:latest
           secrets_update_strategy: merge
 
       - name: Verify deployment health
@@ -176,4 +196,15 @@ jobs:
             --region ${{ secrets.GCP_REGION }} \
             --format 'value(status.url)')
           # retry: zaraz po podmianie rewizji /health bywa chwilowo 5xx (15.11 exit 22 przy zdrowej rewizji)
-          curl -fsS --retry 6 --retry-delay 10 --retry-all-errors --connect-timeout 10 --max-time 20 "$URL/health"
+          # Sam kod 200 nie wystarcza: /health z założenia nie zwraca 5xx, więc przy
+          # martwej bazie odpowiada 200 z `auth.ok=false`, a logowanie daje 500.
+          for _ in $(seq 1 7); do
+            ODP=$(curl -fsS --connect-timeout 10 --max-time 20 "$URL/health" || echo "")
+            echo "$ODP"
+            if jq -e '.auth.ok == true' <<<"$ODP" >/dev/null 2>&1; then
+              echo "serwis i baza odpowiadają"; exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::/health nie potwierdza działania bazy — sprawdź logi nowej rewizji"
+          exit 1
