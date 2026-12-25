@@ -28,6 +28,15 @@ def test_cd_da_sie_uruchomic_recznie():
     assert "workflow_dispatch" in _workflow("cd.yml")[True]
 
 
+@pytest.mark.parametrize("plik", ["cd.yml", "cd-jobs.yml"])
+def test_reczne_wdrozenie_tylko_z_main_i_przed_logowaniem_do_gcp(plik):
+    kroki = _kroki(plik)
+    nazwy = list(kroki)
+    krok = kroki["Ręczne wdrożenie tylko z main"]
+    assert "compare/main..." in krok["run"] and "exit 1" in krok["run"]
+    assert nazwy.index(krok["name"]) < nazwy.index("Authenticate to GCP")
+
+
 @pytest.mark.parametrize("krok", ["Pin jobs to the built digest",
                                   "Verify both jobs point at the new digest"])
 def test_stare_uruchomienie_nie_cofa_jobow(krok):

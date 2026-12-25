@@ -112,6 +112,20 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
           df -h /
 
+      # Ręczne wdrożenie omija bramkę CI, więc przyjmuje wyłącznie commity, które już
+      # są na main (także starsze: rollback). Kod z niescalonej gałęzi nie przejdzie.
+      - name: Ręczne wdrożenie tylko z main
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          STAN=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+          case "$STAN" in
+            identical|behind) echo "$GITHUB_SHA jest na main ($STAN)" ;;
+            *) echo "::error::$GITHUB_SHA nie jest na main ($STAN) — wdrożenie wstrzymane"; exit 1 ;;
+          esac
+
       - name: Authenticate to GCP
         uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:

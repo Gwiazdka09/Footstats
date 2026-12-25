@@ -20,6 +20,9 @@ import os
 import re
 import sys
 
+# Interpreter z opcjami, ale bez `-m`: `python -m ruff check plik.py` tylko czyta plik.
+_PYTHON = r"\bpy(?:thon)?[\w.]*\s+(?:-(?:[XW]\s*\S+|(?!m\b)\w+)\s+)*"
+
 # Anchor na `footstats.<modul>` (kropka) → NIE łapie `tests/test_evening_agent.py`.
 _LIVE_PATTERNS: tuple[str, ...] = (
     # daily_agent w fazie final — także z --dry-run
@@ -28,12 +31,12 @@ _LIVE_PATTERNS: tuple[str, ...] = (
     # evening_agent zawsze pisze do prod (settlement + Telegram)
     r"-m[ =]+footstats\.evening_agent\b",
     r"footstats[/\\]evening_agent\.py\b",
-    # daily_agent bez --dry-run w dowolnej fazie: kupon do bazy + Telegram
-    r"-m[ =]+footstats\.daily_agent\b(?![^;&|\n]*--dry-run)",
-    r"-m[ =]+footstats\.operator_agent\b(?![^;&|\n]*--dry-run)",
+    # daily_agent i operator_agent bez --dry-run: kupon do bazy + Telegram
+    r"-m[ =]+footstats\.(?:daily|operator)_agent\b(?![^;&|\n]*--dry-run)",
+    _PYTHON + r"(?:\S*[/\\])?footstats[/\\](?:daily|operator)_agent\.py\b(?![^;&|\n]*--dry-run)",
     # start joba i rozliczanie wprost na bazie z DATABASE_URL
-    r"(?:^|[;&|]\s*|\bbash\s+|=\w+\s+)(?:\./)?scripts[/\\]run_job\.sh\b",
-    r"\bpython[\w.]*\s+(?:\./)?scripts[/\\]settle_coupons\.py\b(?![^;&|\n]*--dry\b)",
+    r"(?:^|[;&|(]\s*|\b(?:ba)?sh\s+(?:-\w+\s+)*|=\S+\s+)(?:[^\s;&|]*[/\\])?run_job\.sh\b",
+    _PYTHON + r"(?:\S*[/\\])?settle_coupons\.py\b(?![^;&|\n]*--dry\b)",
 )
 
 # Furtka jako przypisanie powłokowe, nie dowolna wzmianka: `echo
